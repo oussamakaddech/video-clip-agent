@@ -140,9 +140,28 @@ Trois clips livrés : `output/gta6/shorts/lyrics-travisscott-v{1,2,3}.mp4`
 - La chanson et les images des trailers ne sont pas libres : voir
   `output/gta6/shorts/README.md`, section « Droits ».
 
+## Short hype (`scripts/hype_edit.py`)
+Troisième format : **pas de voix off**, c'est la musique qui commande. Une coupe
+sur le beat (`cut_every`), un punch-in de zoom et un flash blanc sur chaque
+coupe, des textes jaunes qui claquent, une accroche en haut. `hype_beats.py`
+mesure le BPM et la phase (flux spectral + autocorrélation, numpy seul). Un clip
+livré : `output/gta6/shorts/hype-vice-city.mp4` (12 s, 12 coupes).
+
+- **Coupes quantifiées à l'image** (`trim=end_frame`, `setpts=PTS-STARTPTS`) :
+  un `-t 1,0037` donne 30 ou 31 images, la grille dérive de plusieurs images sur
+  12 plans et chaque plan montre la fin du précédent.
+- `plan_cuts` / `build_ass` / `build_command` sont purs et testés
+  (`tests/test_hype_edit.py`) ; `tests/test_hype_beats.py` teste le tempo sur
+  une piste de clics synthétique.
+- Pas de flash sur la première coupe : la première image doit rester l'image.
+  Le texte, lui, est visible dès la frame 0 (pas de fondu d'entrée).
+- Les trailers coupent parfois toutes les 0,6 s : une fenêtre de 1 s doit être
+  vérifiée sur trois images (début, milieu, fin), pas sur une planche `fps=1`.
+- `bars` avant le crop 9:16, comme pour l'édit paroles.
+
 ## Commandes
 ```powershell
-.\.venv\Scripts\python.exe -m pytest                      # 261 tests
+.\.venv\Scripts\python.exe -m pytest                      # 288 tests
 .\.venv\Scripts\python.exe -m clipagent doctor            # diagnostic env
 .\.venv\Scripts\python.exe -m clipagent plan --transcript v.srt --selection narrative --min-clip 25 --max-clip 60
 .\.venv\Scripts\python.exe -m clipagent browse --url <vOD> --style tiktok
@@ -153,6 +172,8 @@ Trois clips livrés : `output/gta6/shorts/lyrics-travisscott-v{1,2,3}.mp4`
 .\.venv\Scripts\python.exe scripts\gta6.py style output\gta6\jobs\<id> --pick 3 --hook "He walked into gator water" --cta "Follow for more GTA 6"
 .\.venv\Scripts\python.exe scripts\gta6_short.py --spec output\gta6\shorts\<spec>.json --out output\gta6\shorts\<nom>.mp4
 .\.venv\Scripts\python.exe scripts\lyric_edit.py --spec output\gta6\shorts\<spec>.json --out output\gta6\shorts\<nom>.mp4 --work output\gta6\shorts\_work_<nom>
+.\.venv\Scripts\python.exe scripts\hype_beats.py output\gta6\sources\trailers\full.webm --start 62.05 --duration 12 --json
+.\.venv\Scripts\python.exe scripts\hype_edit.py --spec output\gta6\shorts\<spec>.json --out output\gta6\shorts\<nom>.mp4 --work output\gta6\shorts\_work_<nom>
 ```
 
 ## Environnement
@@ -205,3 +226,9 @@ Trois clips livrés : `output/gta6/shorts/lyrics-travisscott-v{1,2,3}.mp4`
   entièrement dans le fondu, sur la v3).
 - Les planches de contrôle `fps=1` + `tile` sont **décalées d'environ 1 s** :
   pour choisir un point de montage, extraire un `-ss` par vignette.
+- Un `concat` de segments découpés avec un `-t` **flottant** dérive de plusieurs
+  images (30 ou 31 images par segment) : quantifier chaque segment à l'image
+  (`trim=end_frame`) et compter les images, pas les secondes.
+- Un trailer de jeu peut **couper plus vite qu'une seconde** (0,6 s sur GTA 6) :
+  vérifier une fenêtre sur trois images (début, milieu, fin), sinon le plan
+  traverse une coupe et le montage saute.

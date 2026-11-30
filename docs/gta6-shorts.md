@@ -221,3 +221,105 @@ pose des plans (continuité, allongement du dernier, couverture), ASS (un
 événement par mot, carton creux, `title_size`, crédit, échappement), commande
 ffmpeg (crop 9:16, `bars` avant le crop, concat, fondu de sortie, ouverture sans
 fondu). Aucun binaire, aucun audio.
+
+## 7. Short « hype » — coupes sur le beat
+
+Troisième format : **pas de voix off**, c'est la musique qui commande. Une coupe
+à chaque temps (ou tous les deux temps), un **punch-in** de 1,0 à 1,1 en 0,12 s
+sur chaque plan, un **flash blanc** d'une à deux images sur la coupe, et un texte
+court en capitales jaunes qui claque au centre. Le carton d'accroche reste en
+haut pendant 1,5 s. Format court : 10 à 15 s.
+
+```powershell
+.\\.venv\Scripts\python.exe scripts\hype_beats.py `
+  output\gta6\sources\trailers\full.webm --start 62.05 --duration 12 --json
+
+.\\.venv\Scripts\python.exe scripts\hype_edit.py `
+  --spec output\gta6\shorts\hype-vice-city.json `
+  --out  output\gta6\shorts\hype-vice-city.mp4 `
+  --work output\gta6\shorts\_work_hype_vice_city
+```
+
+### La spec
+
+```json
+{
+  "audio": "output/gta6/sources/trailers/full.webm",
+  "audio_start": 62.05,
+  "duration": 12.0,
+  "bpm": 119.56,
+  "beat_offset": 0.0,
+  "cut_every": 2,
+  "punch": 1.10,
+  "flash": 0.05,
+  "hook": "GTA 6 IS INSANE",
+  "hook_to": 1.6,
+  "credit": "GTA VI · Rockstar Games  ·  Burn This Shit Down · Travis Scott",
+  "captions": [
+    {"text": "BURN THIS SHIT DOWN", "start": 0.0},
+    {"text": "WE BOUT TO", "start": 4.95}
+  ],
+  "shots": [
+    {"source": "output/gta6/sources/trailers/launch_4k.mp4",
+     "start": 59.43, "focus": 0.5, "bars": 0.05556}
+  ]
+}
+```
+
+- `bpm` / `beat_offset` : tempo et phase. `hype_beats.py` les estime par flux
+  spectral + autocorrélation (aucune dépendance hors numpy). Décaler
+  `audio_start` pour que le premier temps tombe sur 0, puis `beat_offset: 0`.
+- `cut_every` : 1 = une coupe par temps (0,5 s à 120 BPM), 2 = tous les deux
+  temps (1 s, rythme « fast edit »). Une coupe plus proche que 0,25 s du début
+  est ignorée.
+- `shots` : une fenêtre par coupe, **dans l'ordre**. La durée vient du beat, pas
+  de la spec. Si la liste est plus courte que le nombre de coupes, elle boucle.
+- `captions` : un texte reste affiché jusqu'au suivant ; `start` est relatif au
+  clip. `hook` est le carton jaune du haut, `hook_to` sa durée.
+- `punch` (défaut 1,10) et `flash` (défaut 0,05 s) se règlent par clip.
+
+### Les coupes tombent sur l'image
+
+Chaque segment est **quantifié au nombre d'images** (`trim=end_frame=N`,
+`setpts=PTS-STARTPTS`) avant le `concat`. Sans cela, `-t 1,0037` donne 30 ou 31
+images selon l'arrondi et la grille dérive de plusieurs images sur 12 plans : les
+coupes ne tombent plus sur la musique et chaque plan montre la fin du précédent.
+La somme des `N` vaut exactement `duration × 30`.
+
+### Choisir les fenêtres
+
+Un plan hype dure 1 s : la fenêtre source doit être **un seul plan**, sans coupe
+interne. Les trailers de GTA 6 sont montés très vite (parfois 0,6 s par plan) :
+une fenêtre prise « au feeling » traverse deux ou trois plans.
+
+1. `ffmpeg -vf "scale=320:-2,select='gt(scene,0.18)',showinfo"` liste les coupes
+   (le seuil 0,30 en rate).
+2. Choisir un intervalle d'au moins 1,2 s et démarrer 0,1 s après le début.
+3. Vérifier **trois images** du rendu (début, milieu, fin de chaque plan) : une
+   planche `fps=1` est décalée d'environ 1 s et ne suffit pas.
+
+### Pièges
+
+- **Flash sur la première coupe.** Il rendrait la première image blanche — donc
+  la vignette TikTok. Le moteur ne flashe jamais la coupe 0 ; le texte, lui, est
+  visible dès la première image (pas de fondu d'entrée).
+- **Les coupes dérivent** si on laisse ffmpeg choisir la durée des segments :
+  voir « Les coupes tombent sur l'image ».
+- **Un trailer peut couper plus vite qu'une seconde.** Dans ce cas, prendre
+  `cut_every: 1` (0,5 s) ou choisir un autre moment ; ne pas allonger la fenêtre
+  pour « tenir » 1 s.
+- **`bars` avant le crop** : les trailers sont letterboxés (0,10 pour du 2.22:1,
+  0,05556 pour du 2:1).
+- **Le texte jaune sur fond clair** (plage, ciel) reste lisible grâce au contour
+  noir épais, mais éviter de le poser sur un visage : `CAPTION_Y` = 1150.
+- **Droits** : même problème que l'édit paroles (chanson + images Rockstar).
+
+### Tests
+
+`tests/test_hype_edit.py` couvre la grille de beats (tempo, `cut_every`, phase,
+offset trop proche du début), la pose des coupes (continuité, bouclage des
+plans, couverture), les textes (tri, bornage, blancs), l'ASS (un événement par
+texte, carton, crédit, échappement), la commande ffmpeg (crop 9:16, `bars`
+avant le crop, punch, flash sauf la première coupe, `trim` au nombre d'images,
+sortie). `tests/test_hype_beats.py` vérifie l'estimation sur une piste de clics
+synthétique. Aucun binaire, aucun audio réel.
