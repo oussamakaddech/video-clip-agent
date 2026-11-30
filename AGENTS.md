@@ -115,10 +115,34 @@ ligne). Analyse et mode d'emploi : `docs/gta6-shorts.md`.
   (`tests/test_gta6_short.py`) : aucun binaire, aucune synthèse en test.
 - Le crédit est placé **sous** le logo du streamer (y=262), sinon les deux se
   superposent.
+- Champ `focus` (0 → 1, défaut 0,5) : décale la fenêtre 9:16 pour un sujet qui
+  n'est pas au centre de la source 16:9. À régler sur une image du plan — un
+  `focus` trop serré coupe le sujet, un `focus` trop large tranche les infobulles
+  du jeu en plein mot.
+
+## Édit paroles (`scripts/lyric_edit.py`)
+Le TikTok `tiktok.com/@travitoeditz3500/video/7711093492600114464` n'est pas un
+short scripté non plus : un **mot de la chanson par écran**, géant et rose
+(#FFB6D5, 88 % d'opacité, Arial Black), sur des plans cinématiques, qui change
+sur l'attaque du mot chanté. Reproduit par `scripts/lyric_edit.py` (spec JSON).
+Trois clips livrés : `output/gta6/shorts/lyrics-travisscott-v{1,2,3}.mp4`
+(couplet 1, couplet 2, refrain).
+
+- **La voix commande le texte** : un mot reste affiché jusqu'au début du suivant
+  (`plan_words`). Un mot tenu 2 s reste 2 s — changer le plan à ce moment-là.
+- `fit_size` dimensionne le mot sur la table `WIDTHS` (encre mesurée par lettre
+  + interlettre 0,069 em), pas sur une moyenne. L'apostrophe y est (0,190 em).
+- `plan_shots` / `build_ass` / `build_command` sont purs et testés
+  (`tests/test_lyric_edit.py`).
+- `"fade_in": 0` : la première image est pleine. Un fondu d'entrée rend la
+  vignette TikTok noire (c'est la première frame).
+- `bars` (fraction de hauteur) retire le letterbox **avant** le crop 9:16.
+- La chanson et les images des trailers ne sont pas libres : voir
+  `output/gta6/shorts/README.md`, section « Droits ».
 
 ## Commandes
 ```powershell
-.\.venv\Scripts\python.exe -m pytest                      # 222 tests
+.\.venv\Scripts\python.exe -m pytest                      # 261 tests
 .\.venv\Scripts\python.exe -m clipagent doctor            # diagnostic env
 .\.venv\Scripts\python.exe -m clipagent plan --transcript v.srt --selection narrative --min-clip 25 --max-clip 60
 .\.venv\Scripts\python.exe -m clipagent browse --url <vOD> --style tiktok
@@ -128,6 +152,7 @@ ligne). Analyse et mode d'emploi : `docs/gta6-shorts.md`.
 .\.venv\Scripts\python.exe scripts\gta6.py run "<url>" --clips 3 --max-minutes 25 --layout fill
 .\.venv\Scripts\python.exe scripts\gta6.py style output\gta6\jobs\<id> --pick 3 --hook "He walked into gator water" --cta "Follow for more GTA 6"
 .\.venv\Scripts\python.exe scripts\gta6_short.py --spec output\gta6\shorts\<spec>.json --out output\gta6\shorts\<nom>.mp4
+.\.venv\Scripts\python.exe scripts\lyric_edit.py --spec output\gta6\shorts\<spec>.json --out output\gta6\shorts\<nom>.mp4 --work output\gta6\shorts\_work_<nom>
 ```
 
 ## Environnement
@@ -173,3 +198,10 @@ ligne). Analyse et mode d'emploi : `docs/gta6-shorts.md`.
   cadre : `trim = 1 - (haut de la bande de texte)`. Sur la VOD Speed (bande à
   84 %), `0.08` ne suffisait pas — il faut `0.17`. Les VOD **officielles** n'ont
   pas ce problème : préférer la chaîne du streamer aux reuploads.
+- Un `fade=t=in` en tête d'édit **noircit la première frame**, donc la vignette
+  TikTok. `"fade_in": 0` dans la spec des paroles.
+- La durée d'un édit paroles doit tomber **après la fin du dernier mot** dans la
+  source : sinon le fondu de sortie (0,5 s) avale la fin du mot (« out » de 1,5 s
+  entièrement dans le fondu, sur la v3).
+- Les planches de contrôle `fps=1` + `tile` sont **décalées d'environ 1 s** :
+  pour choisir un point de montage, extraire un `-ss` par vignette.

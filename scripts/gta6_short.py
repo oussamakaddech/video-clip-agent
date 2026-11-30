@@ -25,6 +25,10 @@ Le fichier de spec :
          "text": "This is the last mission of GTA 6.", "label": "THE LAST MISSION"}
       ]
     }
+
+`focus` (facultatif, 0 → 1, défaut 0,5) décale le cadrage 9:16 : la source
+paysage est rognée autour de ce point horizontal. Utile quand le sujet n'est pas
+au centre de l'image (0,25 = sujet à gauche, 0,75 = à droite).
 """
 
 from __future__ import annotations
@@ -65,6 +69,7 @@ class Beat:
     end: float
     text: str
     label: str = ""
+    focus: float = 0.5
 
     @property
     def caption(self) -> str:
@@ -116,7 +121,7 @@ def plan_shots(beats: list[Beat], durations: list[float], *, gap: float = GAP) -
             if end > start + 30:  # garde-fou : jamais 30 s de plus
                 end = start + max(available, MIN_BEAT)
             length = max(MIN_BEAT, min(length, end - start))
-            beat = Beat(beat.source, start, end, beat.text, beat.label)
+            beat = Beat(beat.source, start, end, beat.text, beat.label, beat.focus)
         shot = Shot(beat=beat, start=start, length=length, t0=cursor, t1=cursor + length)
         shots.append(shot)
         cursor += length
@@ -125,6 +130,11 @@ def plan_shots(beats: list[Beat], durations: list[float], *, gap: float = GAP) -
 
 def total_duration(shots: list[Shot]) -> float:
     return round(shots[-1].t1, 3) if shots else 0.0
+
+
+def _clamp_focus(value: float) -> float:
+    """Cadrage horizontal borné : 0 = bord gauche de la source, 1 = bord droit."""
+    return min(1.0, max(0.0, float(value)))
 
 
 def _lines(text: str, width: int = MAX_LABEL) -> str:
@@ -221,8 +231,11 @@ def build_command(
                 f"[bg{index}][fg{index}]overlay=(W-w)/2:(H-h)/2-90,setsar=1,fps=30[v{index}]"
             )
         else:
+            focus = _clamp_focus(shot.beat.focus)
             graph.append(
-                f"[{index}:v]scale=-2:{H},crop={W}:{H},setsar=1,fps=30[v{index}]"
+                f"[{index}:v]scale=-2:{H},"
+                f"crop={W}:{H}:x='(iw-{W})*{focus:.4f}':y=0,"
+                f"setsar=1,fps=30[v{index}]"
             )
         graph.append(f"[{index}:a]aformat=sample_rates=48000:channel_layouts=stereo[a{index}]")
 
@@ -328,6 +341,7 @@ def render(
             end=float(item.get("end", float(item["start"]) + 4.0)),
             text=str(item.get("text", "")),
             label=str(item.get("label", "")),
+            focus=_clamp_focus(item.get("focus", 0.5)),
         )
         for item in raw
     ]

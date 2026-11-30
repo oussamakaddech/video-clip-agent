@@ -120,6 +120,33 @@ def test_command_without_voice_keeps_the_game_audio():
     assert "loudnorm=I=-14" in text
 
 
+def test_crop_is_centred_by_default():
+    """Sans `focus`, on garde l'ancien cadrage : le centre de la source."""
+    shots = short.plan_shots([beat(0, 5)], [1.0])
+    text = " ".join(short.build_command(shots, "clip.ass", "out.mp4", total=2.0))
+    assert f"crop={short.W}:{short.H}:x='(iw-{short.W})*0.5000':y=0" in text
+
+
+def test_crop_follows_the_beat_focus():
+    """Un sujet à gauche se cadre en décalant la fenêtre, sans rogner l'image."""
+    focused = short.Beat(SRC, 0, 5, "A line.", "", 0.25)
+    shots = short.plan_shots([focused], [1.0])
+    text = " ".join(short.build_command(shots, "clip.ass", "out.mp4", total=2.0))
+    assert "*0.2500" in text
+
+
+def test_focus_is_clamped_to_the_frame():
+    assert short._clamp_focus(-3) == 0.0
+    assert short._clamp_focus(4) == 1.0
+    assert short._clamp_focus("0.3") == pytest.approx(0.3)
+
+
+def test_extended_shot_keeps_the_focus():
+    focused = short.Beat(SRC, 10, 11, "A line.", "", 0.2)
+    shots = short.plan_shots([focused], [4.0])
+    assert shots[0].beat.focus == pytest.approx(0.2)
+
+
 def test_command_requires_at_least_one_shot():
     with pytest.raises(ValueError):
         short.build_command([], "clip.ass", "out.mp4")
