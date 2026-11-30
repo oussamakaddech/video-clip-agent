@@ -38,6 +38,7 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         "min_clip_seconds": getattr(args, "min_clip", None),
         "max_clip_seconds": getattr(args, "max_clip", None),
         "num_clips": getattr(args, "num_clips", None),
+        "selection": getattr(args, "selection", None),
         "aspect_ratio": getattr(args, "aspect", None),
         "ffmpeg_binary": getattr(args, "ffmpeg", None),
         "output_dir": Path(args.output) if getattr(args, "output", None) else None,

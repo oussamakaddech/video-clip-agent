@@ -128,7 +128,10 @@ def plan_clips(
     )
 
     proposals = []
+    selection = (getattr(settings, "selection", "auto") or "auto").lower()
     want_llm = settings.api_key if use_llm is None else use_llm
+    if selection in {"narrative", "heuristic"}:
+        want_llm = False
     if want_llm:
         try:
             from .llm import run_agent_chunked
@@ -142,32 +145,63 @@ def plan_clips(
             )
             plan.chunks = chunks
             if not proposals:
-                plan.warnings.append("L'agent n'a proposé aucun extrait : repli heuristique utilisé.")
+                plan.warnings.append("L'agent n'a proposé aucun extrait : sélection sans LLM utilisée.")
         except Exception as exc:  # noqa: BLE001 - on ne doit jamais perdre le pipeline
-            plan.warnings.append(f"Agent LLM indisponible ({exc.__class__.__name__}: {exc}) : repli heuristique utilisé.")
+            plan.warnings.append(f"Agent LLM indisponible ({exc.__class__.__name__}: {exc}) : sélection sans LLM utilisée.")
             proposals = []
-    else:
-        plan.warnings.append("Aucune clé OPENAI_API_KEY : sélection heuristique (sans LLM).")
+    elif not settings.api_key:
+        plan.warnings.append("Aucune clé OPENAI_API_KEY : sélection sans LLM.")
 
-    if not proposals:
-        plan.mode = "heuristic"
-        proposals = heuristic_proposals(
-            transcript.segments,
+    def _validate(items):
+        return validate_proposals(
+            items,
+            duration=media_duration or None,
             min_length=settings.min_clip_seconds,
             max_length=settings.max_clip_seconds,
             limit=settings.num_clips,
+            segments=list(transcript.segments),
         )
-    else:
-        plan.mode = "llm"
 
-    plan.clips = validate_proposals(
-        proposals,
-        duration=media_duration or None,
-        min_length=settings.min_clip_seconds,
-        max_length=settings.max_clip_seconds,
-        limit=settings.num_clips,
-        segments=list(transcript.segments),
-    )
+    llm_used = bool(proposals)
+    if llm_used:
+        plan.mode = "llm"
+        plan.clips = _validate(proposals)
+        if plan.clips:
+            proposals = []   # sélection LLM valide : pas de repli
+        else:
+            # Toutes les propositions du LLM sont invalides : on bascule sur le repli
+            # au lieu de rendre zéro extrait.
+            plan.warnings.append("Aucune proposition LLM valide : sélection sans LLM utilisée.")
+            proposals = []
+
+    if not plan.clips:
+        plan.mode = "heuristic"
+        if selection in {"auto", "narrative"}:
+            # Découpage narratif (TextTiling, cf. ClipsAI) : des extraits qui
+            # commencent et finissent sur une idée complète, avant le repli
+            # par densité de mots qui, lui, découpe au hasard des segments.
+            from .narrative import narrative_proposals
+
+            proposals = narrative_proposals(
+                transcript.segments,
+                min_length=settings.min_clip_seconds,
+                max_length=settings.max_clip_seconds,
+                limit=settings.num_clips,
+            )
+            if proposals:
+                plan.mode = "narrative"
+            else:
+                plan.warnings.append(
+                    "Transcription trop courte pour un découpage narratif : repli heuristique."
+                )
+        if not proposals:
+            proposals = heuristic_proposals(
+                transcript.segments,
+                min_length=settings.min_clip_seconds,
+                max_length=settings.max_clip_seconds,
+                limit=settings.num_clips,
+            )
+        plan.clips = _validate(proposals)
 
     if not plan.clips and not transcript.segments and video:
         # Vidéo sans parole : on sélectionne les moments les plus mouvementés.

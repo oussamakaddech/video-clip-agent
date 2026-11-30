@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -19,6 +21,9 @@ class ClipJobRequest(BaseModel):
     num_clips: int = Field(default=6, ge=1, le=30)
     min_clip: float = Field(default=45, ge=5, le=600)
     max_clip: float = Field(default=75, ge=10, le=900)
+    selection: Literal["auto", "llm", "narrative", "heuristic"] = Field(
+        default="auto", description="Stratégie de sélection des extraits"
+    )
     whisper_model: str = Field(default="base")
     instruction: str = ""
     logo: str | None = None

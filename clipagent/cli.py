@@ -56,6 +56,12 @@ def build_parser() -> argparse.ArgumentParser:
             help="Ne pas envoyer le schéma JSON strict des outils (certains endpoints le refusent)",
         )
         p.add_argument("--num-clips", type=int, help="Nombre d'extraits")
+        p.add_argument(
+            "--selection",
+            choices=["auto", "llm", "narrative", "heuristic"],
+            help="Stratégie de sélection : auto (LLM si clé, sinon narratif), "
+            "llm, narrative (changement de sujet, TextTiling) ou heuristic",
+        )
         p.add_argument("--min-clip", type=float, help="Durée minimale en secondes")
         p.add_argument("--max-clip", type=float, help="Durée maximale en secondes")
         p.add_argument("--aspect", choices=["9:16", "16:9", "1:1"], help="Format de sortie")

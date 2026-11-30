@@ -154,6 +154,7 @@ def create_app(output_root: str | Path = "output") -> FastAPI:
             num_clips=payload.num_clips,
             min_clip=payload.min_clip,
             max_clip=payload.max_clip,
+            selection=payload.selection,
             whisper_model=payload.whisper_model,
             instruction=payload.instruction,
             logo=payload.logo,

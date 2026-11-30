@@ -46,6 +46,7 @@ class ClipRequest:
     num_clips: int = 6
     min_clip: float = 45.0
     max_clip: float = 75.0
+    selection: str = "auto"
     whisper_model: str = "base"
     instruction: str = ""
     logo: str | None = None
@@ -61,6 +62,7 @@ class ClipRequest:
             num_clips=self.num_clips,
             min_clip_seconds=self.min_clip,
             max_clip_seconds=self.max_clip,
+            selection=self.selection,
             instruction=self.instruction,
             logo=self.logo,
             burn_subtitles=self.subtitles,

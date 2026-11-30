@@ -74,6 +74,7 @@ class Settings:
     min_clip_seconds: float = 20.0
     max_clip_seconds: float = 90.0
     num_clips: int = 5
+    selection: str = "auto"     # auto | llm | narrative | heuristic
     aspect_ratio: str = "9:16"
     width: int = 1080
     height: int = 1920
@@ -139,6 +140,7 @@ class Settings:
             "min_clip_seconds": _env_float("CLIPAGENT_MIN_CLIP"),
             "max_clip_seconds": _env_float("CLIPAGENT_MAX_CLIP"),
             "num_clips": _env_int("CLIPAGENT_NUM_CLIPS"),
+            "selection": os.getenv("CLIPAGENT_SELECTION"),
             "aspect_ratio": os.getenv("CLIPAGENT_ASPECT"),
             "width": _env_int("CLIPAGENT_WIDTH"),
             "height": _env_int("CLIPAGENT_HEIGHT"),

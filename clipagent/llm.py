@@ -19,12 +19,13 @@ Tu es un monteur vidéo spécialisé dans le « clipping » de contenu long
 (podcasts, webinaires, conférences, cours) en extraits courts et verticals.
 
 OBJECTIF
-Sélectionner les extraits les plus « partageables » : autonomes, comprhensibles
+Sélectionner les extraits les plus « partageables » : autonomes, compréhensibles
 hors contexte, accrocheurs dès la première seconde.
 
 MÉTHODE
-1. Commence par lire la transcription (outil `read_transcript`) : d'abord un
-   survol (tête + chronologie), puis les zones qui t'intéressent.
+1. Commence par lire la transcription de TA portion (outil `read_transcript`,
+   limité à la plage indiquée dans la demande) : d'abord un survol (tête), puis
+   les zones qui t'intéressent. Tu ne vois pas le reste de la vidéo.
 2. Repère les moments forts : annonces de résultats, chiffres marquants,
    counterintuitive, demonstrations pratiques, questions rhétoriques, phrases
    à forte charge émotionnelle, résolutions de problème.
@@ -54,7 +55,7 @@ disponibles plutôt que de ne rien retourner.
 LIVESTREAM_GUIDANCE = """
 CONTEXTE LIVESTREAM (VOD longue)
 - Une VOD de plusieurs heures contient des phases très différentes : lancement,
-  discussion,jeu, réaction au chat, annonce, démonstration, débat, fin de stream.
+  discussion, jeu, réaction au chat, annonce, démonstration, débat, fin de stream.
 - Cherche les pics : reaction vive du streamer, moment drôle, annonce importante,
   chiffre marquant, émotion forte, réponse à une question du chat, palmares.
 - Ignore les phases vides : attente, discussion administrative, générique de fin,
@@ -172,6 +173,11 @@ def _build_tools(context: AgentContext, *, strict: bool = True):
         hook: str = "",
     ) -> str:
         """Enregistre une proposition d'extrait (bornes en secondes)."""
+        if len(context.proposals) >= context.max_clips:
+            return (
+                f"Limite atteinte ({context.max_clips} propositions). "
+                "Appelle `finish_selection`."
+            )
         proposal = ClipProposal(
             start=float(start),
             end=float(end),
@@ -243,8 +249,7 @@ def build_user_request(settings: Settings, context: AgentContext, extra_instruct
         f"- Langue de rédaction de `title`, `reason` et `hook` : "
         f"{settings.language or 'la langue de la transcription'} (si la transcription "
         "est en anglais, écris en anglais ; si elle est en arabe, écris en arabe)\n"
-        f"- Format cible : {settings.aspect_ratio} ({settings.width}x{settings.height})\n"
-        f"- Langue : {settings.language}\n\n"
+        f"- Format cible : {settings.aspect_ratio} ({settings.width}x{settings.height})\n\n"
         "TRANSCRIPTION (début) :\n"
         f"{context.transcript.to_markdown(max_chars=12000)}\n"
     )
@@ -292,6 +297,23 @@ def _run_agent_sync(agent, request: str, *, max_turns: int, run_config):
     return outcome.get("value")
 
 
+def _export_credentials(settings: Settings) -> None:
+    """Exporte la clé et l'endpoint *explicites* (CLI/Settings) vers l'environnement.
+
+    Les valeurs passées en argument priment sur une variable déjà présente dans
+    l'environnement : on utilise ``os.environ[...] =`` et non ``setdefault``.
+    """
+    import os
+
+    if settings.api_key:
+        os.environ["OPENAI_API_KEY"] = settings.api_key
+    if settings.base_url:
+        os.environ["OPENAI_BASE_URL"] = settings.base_url
+    if not settings.tracing:
+        # Le tracing du SDK appelle l'API OpenAI : inutile (et 401) avec un endpoint tiers.
+        os.environ["OPENAI_AGENTS_DISABLE_TRACING"] = "1"
+
+
 def run_agent(
     transcript: Transcript,
     settings: Settings,
@@ -301,17 +323,9 @@ def run_agent(
     max_turns: int = 40,
 ) -> tuple[list[ClipProposal], AgentContext]:
     """Exécute l'agent et renvoie les propositions brutes + le contexte."""
-    import os
-
     from agents import RunConfig
 
-    if settings.api_key:
-        os.environ.setdefault("OPENAI_API_KEY", settings.api_key)
-    if settings.base_url:
-        os.environ.setdefault("OPENAI_BASE_URL", settings.base_url)
-    if not settings.tracing:
-        # Le tracing du SDK appelle l'API OpenAI : inutile (et 401) avec un endpoint tiers.
-        os.environ.setdefault("OPENAI_AGENTS_DISABLE_TRACING", "1")
+    _export_credentials(settings)
 
     context = AgentContext(
         transcript=transcript,
@@ -381,7 +395,13 @@ def run_agent_chunked(
     if not chunks:
         return [], 0
 
+    from agents import RunConfig
+
+    _export_credentials(settings)
+    run_config = RunConfig(tracing_disabled=not settings.tracing)
+
     all_proposals: list[ClipProposal] = []
+    failures: list[Exception] = []
     for chunk in chunks:
         sub = Transcript(segments=chunk, source=transcript.source)
         context = AgentContext(
@@ -393,18 +413,17 @@ def run_agent_chunked(
             chunk_start=chunk[0].start,
             chunk_end=chunk[-1].end,
         )
-        agent = build_agent(settings, context)
-        request = build_user_request(settings, context, extra_instruction)
-        from agents import RunConfig
-
-        if not settings.tracing:
-            import os
-
-            os.environ.setdefault("OPENAI_AGENTS_DISABLE_TRACING", "1")
-        run_config = RunConfig(tracing_disabled=not settings.tracing)
-        _run_agent_sync(agent, request, max_turns=max_turns, run_config=run_config)
+        # Une portion en erreur ne doit pas effacer les propositions déjà obtenues.
+        try:
+            agent = build_agent(settings, context)
+            request = build_user_request(settings, context, extra_instruction)
+            _run_agent_sync(agent, request, max_turns=max_turns, run_config=run_config)
+        except Exception as exc:  # noqa: BLE001
+            failures.append(exc)
         all_proposals.extend(context.proposals)
 
+    if failures and not all_proposals:
+        raise failures[0]
     return all_proposals, len(chunks)
 
 
