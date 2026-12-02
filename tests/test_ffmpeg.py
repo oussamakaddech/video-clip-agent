@@ -119,10 +119,12 @@ def test_build_facecam_split_two_thirds_top_one_third_bottom():
     from clipagent.facecam import FaceBox
     from clipagent.ffmpeg import build_facecam_filter_complex
 
-    box = FaceBox(x=900, y=400, width=220, height=220, frame_width=1280, frame_height=720)
+    box = FaceBox(x=927, y=469, width=353, height=251, frame_width=1280, frame_height=720)
     chain = build_facecam_filter_complex(
         1080, 1920, box, layout="cam-bottom", top_ratio=0.67
     )
+    # Le cadrage haut est aligné à gauche de la webcam (x=927 -> crop_x=323) sans doublon.
+    assert "crop=604:720:323:0" in chain
     assert "scale=1080:1286:" in chain
     assert "scale=1080:634:" in chain
     assert "overlay=0:1286" in chain

@@ -256,10 +256,28 @@ def build_facecam_filter_complex(
                 f"crop={width}:{band}:(iw-ow)/2:(ih-oh)/2,{content_quality}setsar=1[camc]"
             )
         else:
+            # Si la webcam est dans un coin latéral et que la zone haute tient à
+            # côté d'elle, on décale la coupe horizontale pour éviter tout doublon.
+            ct_chain = (
+                f"[ct]{normalize}scale={width}:{top_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={width}:{top_h}:(iw-ow)/2:(ih-oh)/2"
+            )
+            if frame_w > 0 and frame_h > 0:
+                need_w = max(16, (int(frame_h * width / max(1, top_h)) // 2) * 2)
+                if need_w <= frame_w:
+                    crop_x = None
+                    if x >= need_w and x > frame_w * 0.50:
+                        crop_x = max(0, x - need_w)
+                    elif (x + w) <= (frame_w - need_w) and (x + w) < frame_w * 0.50:
+                        crop_x = x + w
+                    if crop_x is not None:
+                        ct_chain = (
+                            f"[ct]{normalize}crop={need_w}:{frame_h}:{crop_x}:0,"
+                            f"scale={width}:{top_h}:flags=lanczos"
+                        )
             parts.append(
                 f"[main]split=2[ct][cam];"
-                f"[ct]{normalize}scale={width}:{top_h}:force_original_aspect_ratio=increase:flags=lanczos,"
-                f"crop={width}:{top_h}:(iw-ow)/2:(ih-oh)/2,{content_quality}setsar=1,"
+                f"{ct_chain},{content_quality}setsar=1,"
                 f"pad={width}:{height}:0:0:color=black[ctop];"
                 f"[cam]{normalize}crop={w}:{h}:{x}:{y},"
                 f"scale={width}:{band}:force_original_aspect_ratio=increase:flags=lanczos,"

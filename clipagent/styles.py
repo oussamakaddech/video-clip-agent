@@ -303,7 +303,7 @@ STYLES: dict[str, ClipStyle] = {
     "split": _style(
         "split",
         "Split 2/3 + 1/3 (Référence)",
-        "Layout de référence : contenu intégral sans coupure sur 2/3 du haut, "
+        "Layout de référence : contenu plein cadre sans doublon webcam sur 2/3 du haut, "
         "webcam plein cadre sur 1/3 du bas, accroche encadrée jaune, sans logo ni sous-titres.",
         zoom=1.0,
         subtitle=SubtitleStyle(
@@ -316,7 +316,7 @@ STYLES: dict[str, ClipStyle] = {
         hook_duration=4.0,
         hook_style=SubtitleStyle(
             font="Arial Black", size=84, bold=True, uppercase=True,
-            border_style=1, alignment=8, margin_v=110,
+            border_style=1, alignment=8, margin_v=240,
             primary="#FFFFFF", outline="#000000", back="#00000000",
             outline_width=6, shadow=2,
         ),
@@ -330,7 +330,7 @@ STYLES: dict[str, ClipStyle] = {
         facecam_layout="cam-bottom",
         facecam_top_ratio=0.66,
         facecam_region=1.1,
-        content_fit="contain",
+        content_fit="cover",
     ),
     "hype": _style(
         "hype",
