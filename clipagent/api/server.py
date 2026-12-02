@@ -297,7 +297,9 @@ def create_app(output_root: str | Path = "output") -> FastAPI:
     def compare_styles(job_id: str, payload: dict) -> dict:
         """Rend un même extrait dans plusieurs styles (comparateur)."""
         job = _job_or_404(manager, job_id)
-        styles = [s for s in (payload.get("styles") or []) if s in STYLES] or ["streamer", "tiktok", "hype"]
+        styles = [s for s in (payload.get("styles") or []) if s in STYLES] or [
+            "tiktok", "hormozi", "neon", "streamer_pro",
+        ]
         clip_index = int(payload.get("clip_index", 1))
         if not job.output_dir:
             raise HTTPException(status_code=409, detail="Tâche sans dossier de sortie")

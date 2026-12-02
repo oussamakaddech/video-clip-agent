@@ -79,3 +79,63 @@ def test_write_concat_file_and_command(tmp_path):
     command = build_concat_command("ffmpeg", list_file, tmp_path / "out.mp4")
     assert "-f" in command and "concat" in command
     assert command[-1] == str(tmp_path / "out.mp4")
+
+
+def test_build_cut_command_applies_sharpen_and_enhance_once():
+    command = build_cut_command("ffmpeg", "v.mp4", "o.mp4", start=0, end=10)
+    vf = command[command.index("-vf") + 1]
+    assert vf.count("unsharp=") == 1
+    assert vf.count("eq=") == 1
+    assert "flags=lanczos" in vf
+
+
+def test_build_cut_command_normalizes_audio_and_supports_vignette():
+    command = build_cut_command(
+        "ffmpeg", "v.mp4", "o.mp4", start=0, end=10, vignette=True, audio_normalize=True
+    )
+    vf = command[command.index("-vf") + 1]
+    assert "vignette=" in vf
+    af = command[command.index("-af") + 1]
+    assert "loudnorm=" in af
+
+    no_norm = build_cut_command("ffmpeg", "v.mp4", "o.mp4", start=0, end=10, audio_normalize=False)
+    assert "-af" not in no_norm
+
+
+def test_build_cut_command_logo_uses_valid_filter_complex(tmp_path):
+    logo = tmp_path / "logo.png"
+    logo.write_bytes(b"fake")
+    command = build_cut_command("ffmpeg", "v.mp4", "o.mp4", start=0, end=10, logo=logo)
+    assert "-filter_complex" in command
+    fc = command[command.index("-filter_complex") + 1]
+    assert "[0:v]" in fc
+    assert "[1:v]scale=" in fc
+    assert "[v_base][logo_s]overlay=40:40[v]" in fc
+    # Les -i doivent précéder -filter_complex
+    assert command.index(str(logo)) < command.index("-filter_complex")
+
+
+def test_build_facecam_split_two_thirds_top_one_third_bottom():
+    from clipagent.facecam import FaceBox
+    from clipagent.ffmpeg import build_facecam_filter_complex
+
+    box = FaceBox(x=900, y=400, width=220, height=220, frame_width=1280, frame_height=720)
+    chain = build_facecam_filter_complex(
+        1080, 1920, box, layout="cam-bottom", top_ratio=0.67
+    )
+    assert "scale=1080:1286:" in chain
+    assert "scale=1080:634:" in chain
+    assert "overlay=0:1286" in chain
+
+
+def test_build_facecam_cam_bottom_contain_uses_blurred_backdrop():
+    from clipagent.facecam import FaceBox
+    from clipagent.ffmpeg import build_facecam_filter_complex
+
+    box = FaceBox(x=927, y=469, width=353, height=251, frame_width=1280, frame_height=720)
+    chain = build_facecam_filter_complex(
+        1080, 1920, box, layout="cam-bottom", top_ratio=0.66, content_fit="contain"
+    )
+    assert "boxblur=" in chain
+    assert "force_original_aspect_ratio=decrease" in chain
+    assert "overlay=0:1267" in chain

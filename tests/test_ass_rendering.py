@@ -84,3 +84,26 @@ def test_write_clip_ass_fallback_when_transcript_is_empty(tmp_path):
     path = write_clip_ass(transcript, clip, tmp_path / "clip.ass", STYLES["default"])
     content = path.read_text(encoding="utf-8")
     assert "Titre de secours" in content
+
+
+def test_write_clip_ass_karaoke_highlights_each_word(tmp_path):
+    transcript = _transcript(SRT)
+    clip = Clip(index=1, start=0.0, end=6.0, title="Test")
+    path = write_clip_ass(transcript, clip, tmp_path / "karaoke.ass", STYLES["hormozi"], hook_text="LE HOOK")
+    content = path.read_text(encoding="utf-8")
+    dialogues = [line for line in content.splitlines() if line.startswith("Dialogue: 0,")]
+    # Un seul segment de 6 mots doit être découpé en groupes puis en événements par mot actif.
+    assert len(dialogues) == 6
+    assert any(r"\c&H0000E6FF&" in line for line in dialogues)
+    assert any(r"\fad(80,140)" in line for line in content.splitlines() if line.startswith("Dialogue: 1,"))
+
+
+def test_write_clip_ass_pop_chunks_without_word_highlight(tmp_path):
+    transcript = _transcript(SRT)
+    clip = Clip(index=1, start=0.0, end=6.0, title="Test")
+    path = write_clip_ass(transcript, clip, tmp_path / "pop.ass", STYLES["glass"])
+    content = path.read_text(encoding="utf-8")
+    dialogues = [line for line in content.splitlines() if line.startswith("Dialogue: 0,")]
+    assert len(dialogues) >= 2
+    assert all(r"\c&H" not in line for line in dialogues)
+    assert any(r"\fscx92\fscy92" in line for line in dialogues)

@@ -281,6 +281,7 @@ def analyze_in_browser(
 
         # --- Étape 5 : capture finale + rendu ------------------------------
         rendered: list[str] = []
+        known_face = None
         for clip in plan.clips:
             # Réutilisation possible d'un fragment déjà capturé (le clip est
             # entièrement contenu dans une fenêtre candidate) : pas de re-capture.
@@ -315,7 +316,16 @@ def analyze_in_browser(
             style_used = style
             face_box = None
             if style_used.facecam_enabled:
-                face_box = _detect_face(fragment, clip.duration + 2 * opts.padding)
+                face_box = _detect_face(
+                    fragment,
+                    clip.duration + 2 * opts.padding,
+                    style_used,
+                    samples=getattr(settings, "facecam_samples", 8),
+                )
+                if face_box is not None:
+                    known_face = face_box
+                elif known_face is not None:
+                    face_box = _rescale_face_box(known_face, fragment)
                 if face_box is None:
                     plan.warnings.append(f"Visage non détecté pour l'extrait #{clip.index} : rendu sans face cam.")
             hook_text = ""
@@ -382,7 +392,7 @@ def _load_candidate_spans(fragments: Path) -> list[dict]:
     return []
 
 
-def _detect_face(fragment: Path, duration: float, style=None):
+def _detect_face(fragment: Path, duration: float, style=None, *, samples: int = 8):
     """Cherche le visage du streamer dans le fragment.
 
     Selon le style, on renvoie soit la boîte du visage (rendu en cercle), soit
@@ -390,18 +400,60 @@ def _detect_face(fragment: Path, duration: float, style=None):
     de référence). La boîte est toujours bornée sur la frame réelle.
     """
     try:
-        from .facecam import detect_face_in_video
+        from .facecam import detect_face_in_video, detect_webcam_panel
 
-        box = detect_face_in_video(fragment, samples=8, duration=max(10.0, duration))
+        box = detect_face_in_video(fragment, samples=samples, duration=max(10.0, duration))
         if box is None:
             return None
         if style is not None and getattr(style, "facecam_layout", "") == "cam-bottom":
-            region = box.camera_region(getattr(style, "facecam_region", 1.2))
+            band_ratio = max(0.2, 1.0 - getattr(style, "facecam_top_ratio", 0.67))
+            cam_aspect = min(1.35, 1080.0 / (1920.0 * band_ratio))
+            panel = detect_webcam_panel(fragment, box, samples=min(6, samples), duration=max(10.0, duration))
+            region = box.camera_region(
+                getattr(style, "facecam_region", 1.2), aspect=cam_aspect, panel=panel
+            )
         else:
             region = box.padded(0.6).square()
         return region.clamped(box.frame_width, box.frame_height)
     except Exception:  # noqa: BLE001 - la face cam est optionnelle
         return None
+
+
+def _rescale_face_box(box, fragment: Path):
+    """Adapte une boîte caméra connue aux dimensions du fragment courant."""
+    from .facecam import FaceBox
+    from .ffmpeg import probe
+
+    try:
+        info = probe(fragment)
+    except Exception:  # noqa: BLE001
+        return box
+    if not info.width or not info.height or not box.frame_width or not box.frame_height:
+        return box
+    sx = info.width / box.frame_width
+    sy = info.height / box.frame_height
+    return FaceBox(
+        x=int(box.x * sx),
+        y=int(box.y * sy),
+        width=max(8, int(box.width * sx)),
+        height=max(8, int(box.height * sy)),
+        score=box.score,
+        frame_width=info.width,
+        frame_height=info.height,
+    ).clamped(info.width, info.height)
+
+
+def _fallback_face(fragment: Path, fragments: Path, duration: float, style, samples: int, known_face):
+    """Cherche la webcam sur les fragments voisins si l'extrait courant échoue."""
+    if known_face is not None:
+        return _rescale_face_box(known_face, fragment), known_face
+    for sibling in sorted(fragments.glob("*.webm")):
+        if sibling == fragment:
+            continue
+        found = _detect_face(sibling, duration, style, samples=samples)
+        if found is not None:
+            return _rescale_face_box(found, fragment), found
+    return None, None
 
 
 def _safe(text: str) -> str:
@@ -440,6 +492,7 @@ def finalize_from_fragments(
         print(f"[debug] fragments={fragments} spans={len(spans)}", flush=True)
 
     missing: list[Clip] = []
+    known_face = None
     for clip in plan.clips:
         fragment = fragments / f"clip_{clip.index:02d}.webm"
         offset = max(0.0, padding)
@@ -464,10 +517,12 @@ def finalize_from_fragments(
                 missing.append(clip)
                 continue
 
-        rendered_path = _render_from_fragment(
+        rendered_path, detected = _render_from_fragment(
             clip, fragment, offset, settings, style, fragments, out_dir, language, plan,
-            whisper_model=whisper_model,
+            whisper_model=whisper_model, known_face=known_face,
         )
+        if detected is not None:
+            known_face = detected
         if rendered_path:
             rendered.append(rendered_path)
 
@@ -502,7 +557,8 @@ def _render_from_fragment(
     language: str | None,
     plan: Plan,
     whisper_model: str = "small",
-) -> str | None:
+    known_face=None,
+) -> tuple[str | None, object | None]:
     """Rend un clip depuis un fragment local (sous-titres + accroche + face cam)."""
     try:
         clip_segments = transcribe_media(
@@ -519,8 +575,16 @@ def _render_from_fragment(
     clip_transcript = Transcript(segments=clip_segments, source=str(fragment))
 
     face_box = None
+    detected_face = known_face
     if style.facecam_enabled:
-        face_box = _detect_face(fragment, clip.duration, style)
+        samples = getattr(settings, "facecam_samples", 8)
+        face_box = _detect_face(fragment, clip.duration, style, samples=samples)
+        if face_box is not None:
+            detected_face = face_box
+        else:
+            face_box, detected_face = _fallback_face(
+                fragment, fragments, clip.duration, style, samples, known_face
+            )
         if face_box is None:
             plan.warnings.append(f"Visage non détecté pour l'extrait #{clip.index} : rendu sans face cam.")
 
@@ -560,9 +624,9 @@ def _render_from_fragment(
     except FFmpegError as exc:
         plan.warnings.append(f"Rendu de l'extrait #{clip.index} impossible : {exc}")
         out_path.unlink(missing_ok=True)
-        return None
+        return None, detected_face
     clip.path = str(out_path)
-    return str(out_path)
+    return str(out_path), detected_face
 
 
 def _render_missing_with_browser(
@@ -592,7 +656,7 @@ def _render_missing_with_browser(
             except Exception as exc:  # noqa: BLE001
                 plan.warnings.append(f"Capture de l'extrait #{clip.index} impossible : {exc}")
                 continue
-            path = _render_from_fragment(
+            path, _detected = _render_from_fragment(
                 clip, fragment, clip.start - start, settings, style, fragments, out_dir, language, plan,
                 whisper_model=whisper_model,
             )

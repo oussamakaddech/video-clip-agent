@@ -115,6 +115,7 @@ class Settings:
     preset: str = "medium"         # medium ≈ 3× plus rapide que slow (différence visuelle minime)
     fps: int = 30
     audio_bitrate: str = "192k"
+    audio_normalize: bool = True
     sharpen: float = 0.6
     enhance: bool = True
     max_chunks: int = 12
@@ -168,6 +169,7 @@ class Settings:
             "preset": os.getenv("CLIPAGENT_PRESET"),
             "fps": _env_int("CLIPAGENT_FPS"),
             "audio_bitrate": os.getenv("CLIPAGENT_AUDIO_BITRATE"),
+            "audio_normalize": _env_bool("CLIPAGENT_AUDIO_NORMALIZE"),
             "sharpen": _env_float("CLIPAGENT_SHARPEN"),
             "enhance": _env_bool("CLIPAGENT_ENHANCE"),
             "hook_enabled": _env_bool("CLIPAGENT_HOOK"),

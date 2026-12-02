@@ -69,3 +69,13 @@ def test_face_detection_on_generated_image():
         return  # pas d'image disponible : test ignoré
     box = detect_face_in_image(images[0])
     assert box is None or box.width > 0
+
+
+def test_camera_region_clamps_inside_webcam_panel():
+    face = FaceBox(x=1000, y=520, width=90, height=110, frame_width=1280, frame_height=720)
+    panel = FaceBox(x=927, y=469, width=353, height=251, frame_width=1280, frame_height=720)
+    region = face.camera_region(1.1, aspect=1.35, panel=panel)
+    assert region.x >= panel.x
+    assert region.y >= panel.y
+    assert region.x + region.width <= panel.x + panel.width
+    assert region.y + region.height <= panel.y + panel.height

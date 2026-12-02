@@ -322,6 +322,7 @@ def available_styles() -> list[dict]:
             "facecam": style.facecam_enabled,
             "hook": style.hook_enabled,
             "layout": style.facecam_layout,
+            "caption_mode": style.caption_mode,
         }
         for style in STYLES.values()
     ]

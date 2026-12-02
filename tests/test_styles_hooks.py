@@ -14,8 +14,58 @@ from clipagent.styles import STYLES, get_style, style_for_language, style_names
 # --- Styles ---------------------------------------------------------------
 def test_styles_are_registered():
     names = style_names()
-    for expected in ("default", "tiktok", "hype", "podcast", "clean", "reels", "arabic"):
+    for expected in (
+        "default",
+        "tiktok",
+        "hormozi",
+        "neon",
+        "glass",
+        "story",
+        "streamer_pro",
+        "split",
+        "hype",
+        "podcast",
+        "clean",
+        "reels",
+        "streamer",
+        "arabic",
+    ):
         assert expected in names
+
+
+def test_modern_tiktok_styles_configuration():
+    hormozi = STYLES["hormozi"]
+    assert hormozi.caption_mode == "karaoke"
+    assert hormozi.words_per_cue == 2
+    assert hormozi.subtitle.uppercase is True
+    assert hormozi.pop_animation is True
+    assert hormozi.hook_animation is True
+
+    neon = STYLES["neon"]
+    assert neon.caption_mode == "karaoke"
+    assert neon.vignette is True
+    assert neon.highlight_color == "#FF2E88"
+
+    glass = STYLES["glass"]
+    assert glass.caption_mode == "pop"
+    assert glass.subtitle.border_style == 3
+    assert glass.subtitle.uppercase is False
+
+    story = STYLES["story"]
+    assert story.vignette is True
+    assert story.caption_mode == "karaoke"
+
+    streamer_pro = STYLES["streamer_pro"]
+    assert streamer_pro.facecam_enabled is True
+    assert streamer_pro.facecam_layout == "cam-bottom"
+    assert streamer_pro.caption_mode == "karaoke"
+
+    split = STYLES["split"]
+    assert split.facecam_enabled is True
+    assert split.facecam_layout == "cam-bottom"
+    assert split.facecam_top_ratio == 0.66
+    assert split.show_subtitles is False
+    assert split.hook_box_color == "#F7DF1E"
 
 
 def test_get_style_falls_back_to_default():

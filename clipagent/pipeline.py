@@ -240,16 +240,21 @@ def plan_clips(
     return plan
 
 
-def _detect_face(video: Path, duration: float, style=None):
+def _detect_face(video: Path, duration: float, style=None, *, samples: int = 8):
     """Cherche le visage du streamer (boîte ou région caméra selon le style)."""
     try:
-        from .facecam import detect_face_in_video
+        from .facecam import detect_face_in_video, detect_webcam_panel
 
-        box = detect_face_in_video(video, samples=8, duration=max(10.0, duration))
+        box = detect_face_in_video(video, samples=samples, duration=max(10.0, duration))
         if box is None:
             return None
         if style is not None and getattr(style, "facecam_layout", "") == "cam-bottom":
-            region = box.camera_region(getattr(style, "facecam_region", 1.2))
+            band_ratio = max(0.2, 1.0 - getattr(style, "facecam_top_ratio", 0.67))
+            cam_aspect = min(1.35, 1080.0 / (1920.0 * band_ratio))
+            panel = detect_webcam_panel(video, box, samples=min(6, samples), duration=max(10.0, duration))
+            region = box.camera_region(
+                getattr(style, "facecam_region", 1.2), aspect=cam_aspect, panel=panel
+            )
         else:
             region = box.padded(0.6).square()
         return region.clamped(box.frame_width, box.frame_height)
@@ -290,7 +295,7 @@ def render_plan(
                     max_chars=style.hook_max_chars,
                     uppercase=style.hook_uppercase,
                 )
-            if settings.burn_subtitles or hook_text:
+            if (settings.burn_subtitles and getattr(style, "show_subtitles", True)) or hook_text:
                 ass_path = write_clip_ass(
                     transcript,
                     clip,
@@ -301,7 +306,12 @@ def render_plan(
         clip.hook = hook_text
         face_box = None
         if style.facecam_enabled and video:
-            face_box = _detect_face(Path(video), clip.duration)
+            face_box = _detect_face(
+                Path(video),
+                clip.duration,
+                style,
+                samples=getattr(settings, "facecam_samples", 8),
+            )
             if face_box is None:
                 plan.warnings.append(f"Visage non détecté pour l'extrait #{clip.index} : rendu sans face cam.")
         try:
@@ -397,7 +407,7 @@ def render_plan_remote(
                     max_chars=style.hook_max_chars,
                     uppercase=style.hook_uppercase,
                 )
-            if settings.burn_subtitles or hook_text:
+            if (settings.burn_subtitles and getattr(style, "show_subtitles", True)) or hook_text:
                 ass_path = write_clip_ass(
                     transcript,
                     clip,

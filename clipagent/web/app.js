@@ -520,7 +520,7 @@
   });
 
   /* ================= Comparateur de styles ================= */
-  const COMPARE_STYLES = ["streamer", "tiktok", "hype", "reels"];
+  const COMPARE_STYLES = ["tiktok", "hormozi", "neon", "streamer_pro"];
 
   async function openCompare(clipIndex) {
     if (!state.jobId) { toast("Aucune tâche", "Lancez d'abord un clipping.", "error"); return; }

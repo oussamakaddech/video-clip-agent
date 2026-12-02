@@ -92,7 +92,19 @@ class ClipStyle:
     )
     hook_uppercase: bool = True
     hook_max_chars: int = 52
+    hook_animation: bool = False
+    hook_box_color: str | None = None    # boîte pleine derrière un texte détouré (style référence)
     language_hint: str = ""
+    # --- Sous-titres dynamiques (TikTok modernes) -------------------------
+    show_subtitles: bool = True
+    caption_mode: str = "segment"        # segment | pop | karaoke
+    words_per_cue: int = 3
+    highlight_color: str = "#FFE600"
+    pop_animation: bool = False
+    # --- Étalonnage par style ---------------------------------------------
+    contrast: float | None = None
+    saturation: float | None = None
+    vignette: bool = False
     # --- Face cam (visage du streamer superposé en bas) -------------------
     facecam_enabled: bool = False
     facecam_size: int = 320
@@ -102,6 +114,7 @@ class ClipStyle:
     facecam_layout: str = "split"             # split | cam-bottom | blurred
     facecam_top_ratio: float = 0.67           # part de l'écran réservée au contenu
     facecam_region: float = 0.8               # élargissement de la zone caméra
+    content_fit: str = "cover"                # cover | contain (évite de couper les bords)
 
     def is_rtl(self) -> bool:
         return self.subtitle.rtl or self.hook_style.rtl
@@ -121,17 +134,24 @@ STYLES: dict[str, ClipStyle] = {
     "tiktok": _style(
         "tiktok",
         "TikTok",
-        "Hook en gros en haut, zoom progressif, sous-titres gras : format short.",
+        "Hook en gros en haut, zoom progressif, sous-titres karaoké dynamiques + face cam.",
         crop="center",
         zoom=1.08,
-        subtitle=SubtitleStyle(size=60, bold=True, outline_width=6, margin_v=180),
+        subtitle=SubtitleStyle(
+            font="Arial Black", size=62, bold=True, outline_width=7, shadow=2, margin_v=180,
+        ),
         hook_enabled=True,
         hook_duration=3.0,
         hook_style=SubtitleStyle(
-            size=88, bold=True, border_style=3, alignment=8, margin_v=280,
+            font="Arial Black", size=88, bold=True, border_style=3, alignment=8, margin_v=280,
             primary="#FFFFFF", back="#CC000000", outline_width=0, shadow=0,
         ),
         hook_max_chars=42,
+        hook_animation=True,
+        caption_mode="karaoke",
+        words_per_cue=3,
+        highlight_color="#FFE600",
+        pop_animation=True,
         facecam_enabled=True,
         facecam_size=560,
         facecam_layout="cam-bottom",
@@ -139,18 +159,200 @@ STYLES: dict[str, ClipStyle] = {
         facecam_region=1.0,
         facecam_margin=40,
     ),
+    "hormozi": _style(
+        "hormozi",
+        "Hormozi (Pop Jaune)",
+        "Style viral 2-3 mots en capitales, mot actif jaune vif, contour épais et pop-in.",
+        crop="center",
+        zoom=1.08,
+        subtitle=SubtitleStyle(
+            font="Arial Black", size=76, bold=True, uppercase=True,
+            primary="#FFFFFF", outline="#000000", back="#80000000",
+            outline_width=8, shadow=3, alignment=2, margin_v=320,
+        ),
+        hook_enabled=True,
+        hook_duration=2.8,
+        hook_style=SubtitleStyle(
+            font="Arial Black", size=84, bold=True, uppercase=True,
+            border_style=3, alignment=8, margin_v=240,
+            primary="#111111", back="#F2FFE600", outline_width=14, shadow=0,
+        ),
+        hook_max_chars=38,
+        hook_animation=True,
+        caption_mode="karaoke",
+        words_per_cue=2,
+        highlight_color="#FFE600",
+        pop_animation=True,
+        contrast=1.08,
+        saturation=1.12,
+    ),
+    "neon": _style(
+        "neon",
+        "Néon (Cyber / Phonk)",
+        "Sous-titres karaoké rose électrique, ombre néon, contraste et vignettage ciné.",
+        crop="center",
+        zoom=1.08,
+        subtitle=SubtitleStyle(
+            font="Arial Black", size=70, bold=True, uppercase=True,
+            primary="#FFFFFF", outline="#0B0B0F", back="#99FF2E88",
+            outline_width=7, shadow=4, alignment=2, margin_v=280,
+        ),
+        hook_enabled=True,
+        hook_duration=2.8,
+        hook_style=SubtitleStyle(
+            font="Arial Black", size=82, bold=True, uppercase=True,
+            border_style=1, alignment=8, margin_v=240,
+            primary="#FFFFFF", outline="#000000", back="#FF2E88",
+            outline_width=9, shadow=5,
+        ),
+        hook_max_chars=40,
+        hook_animation=True,
+        caption_mode="karaoke",
+        words_per_cue=3,
+        highlight_color="#FF2E88",
+        pop_animation=True,
+        contrast=1.10,
+        saturation=1.18,
+        vignette=True,
+    ),
+    "glass": _style(
+        "glass",
+        "Glass (Pilule TikTok)",
+        "Boîte claire épurée façon TikTok natif, très lisible sur fond clair ou chargé.",
+        crop="center",
+        zoom=1.04,
+        subtitle=SubtitleStyle(
+            font="Arial", size=54, bold=True, uppercase=False,
+            primary="#111111", outline="#EBFFFFFF", back="#EBFFFFFF",
+            border_style=3, outline_width=16, shadow=0, alignment=2, margin_v=260,
+        ),
+        hook_enabled=True,
+        hook_duration=3.0,
+        hook_style=SubtitleStyle(
+            font="Arial", size=70, bold=True, uppercase=False,
+            border_style=3, alignment=8, margin_v=230,
+            primary="#FFFFFF", back="#CC111111", outline_width=16, shadow=0,
+        ),
+        hook_uppercase=False,
+        hook_max_chars=44,
+        hook_animation=True,
+        caption_mode="pop",
+        words_per_cue=4,
+        pop_animation=True,
+    ),
+    "story": _style(
+        "story",
+        "Story (Ciné)",
+        "Narration élégante : texte crème, mot clé ambre, zoom doux et vignettage.",
+        crop="center",
+        zoom=1.04,
+        subtitle=SubtitleStyle(
+            font="Georgia", size=58, bold=True, uppercase=False,
+            primary="#FFF8E7", outline="#14110F", back="#80000000",
+            outline_width=5, shadow=2, alignment=2, margin_v=260,
+        ),
+        hook_enabled=True,
+        hook_duration=3.2,
+        hook_style=SubtitleStyle(
+            font="Georgia", size=74, bold=True, uppercase=False,
+            border_style=3, alignment=8, margin_v=240,
+            primary="#FFF8E7", back="#CC14110F", outline_width=12, shadow=0,
+        ),
+        hook_uppercase=False,
+        hook_max_chars=46,
+        hook_animation=True,
+        caption_mode="karaoke",
+        words_per_cue=4,
+        highlight_color="#FFB703",
+        pop_animation=False,
+        contrast=1.07,
+        saturation=1.05,
+        vignette=True,
+    ),
+    "streamer_pro": _style(
+        "streamer_pro",
+        "Streamer Pro (Karaoké)",
+        "Layout 56/44 avec caméra en bas et sous-titres karaoké cyan au-dessus du raccord.",
+        zoom=1.0,
+        subtitle=SubtitleStyle(
+            font="Arial Black", size=58, bold=True, uppercase=True,
+            primary="#FFFFFF", outline="#000000", back="#80000000",
+            outline_width=6, shadow=2, margin_v=90,
+        ),
+        hook_enabled=True,
+        hook_duration=3.0,
+        hook_style=SubtitleStyle(
+            font="Arial Black", size=76, bold=True,
+            border_style=3, alignment=8, margin_v=210,
+            primary="#FFFFFF", back="#D90B0B0F", outline_width=12, shadow=0,
+        ),
+        hook_max_chars=42,
+        hook_animation=True,
+        caption_mode="karaoke",
+        words_per_cue=3,
+        highlight_color="#00F5D4",
+        pop_animation=True,
+        contrast=1.08,
+        saturation=1.12,
+        facecam_enabled=True,
+        facecam_size=560,
+        facecam_layout="cam-bottom",
+        facecam_top_ratio=0.56,
+        facecam_region=1.0,
+    ),
+    "split": _style(
+        "split",
+        "Split 2/3 + 1/3 (Référence)",
+        "Layout de référence : contenu intégral sans coupure sur 2/3 du haut, "
+        "webcam plein cadre sur 1/3 du bas, accroche encadrée jaune, sans logo ni sous-titres.",
+        zoom=1.0,
+        subtitle=SubtitleStyle(
+            font="Arial Black", size=58, bold=True, uppercase=True,
+            primary="#FFFFFF", outline="#000000", back="#80000000",
+            outline_width=6, shadow=2, margin_v=90,
+        ),
+        show_subtitles=False,
+        hook_enabled=True,
+        hook_duration=4.0,
+        hook_style=SubtitleStyle(
+            font="Arial Black", size=84, bold=True, uppercase=True,
+            border_style=1, alignment=8, margin_v=110,
+            primary="#FFFFFF", outline="#000000", back="#00000000",
+            outline_width=6, shadow=2,
+        ),
+        hook_max_chars=36,
+        hook_animation=False,
+        hook_box_color="#F7DF1E",
+        contrast=1.05,
+        saturation=1.06,
+        facecam_enabled=True,
+        facecam_size=560,
+        facecam_layout="cam-bottom",
+        facecam_top_ratio=0.66,
+        facecam_region=1.1,
+        content_fit="contain",
+    ),
     "hype": _style(
         "hype",
         "Hype",
-        "Hook centré très visible, zoom rapide, sous-titres en capitales.",
+        "Hook centré très visible, zoom rapide, sous-titres karaoké en capitales.",
         zoom=1.12,
-        subtitle=SubtitleStyle(size=54, bold=True, uppercase=True, outline_width=6),
+        subtitle=SubtitleStyle(
+            font="Arial Black", size=60, bold=True, uppercase=True, outline_width=7, shadow=2,
+        ),
         hook_duration=2.5,
         hook_style=SubtitleStyle(
-            size=96, bold=True, uppercase=True, border_style=3, alignment=5,
+            font="Arial Black", size=96, bold=True, uppercase=True, border_style=3, alignment=5,
             primary="#FFE600", back="#CC000000", outline_width=0, shadow=0,
         ),
         hook_max_chars=40,
+        hook_animation=True,
+        caption_mode="karaoke",
+        words_per_cue=2,
+        highlight_color="#FF2E88",
+        pop_animation=True,
+        contrast=1.10,
+        saturation=1.15,
     ),
     "podcast": _style(
         "podcast",
@@ -171,14 +373,18 @@ STYLES: dict[str, ClipStyle] = {
     "reels": _style(
         "reels",
         "Reels / Shorts",
-        "Hook en haut, sous-titres compacts, format carré-vertical.",
+        "Hook en haut, sous-titres dynamiques compacts, format vertical.",
         zoom=1.05,
-        subtitle=SubtitleStyle(size=54, bold=True, margin_v=190),
+        subtitle=SubtitleStyle(font="Arial Black", size=56, bold=True, outline_width=6, margin_v=190),
         hook_duration=2.8,
         hook_style=SubtitleStyle(
-            size=82, bold=True, border_style=3, alignment=8, margin_v=260,
+            font="Arial Black", size=82, bold=True, border_style=3, alignment=8, margin_v=260,
             primary="#FFFFFF", back="#B3000000", outline_width=0, shadow=0,
         ),
+        hook_animation=True,
+        caption_mode="pop",
+        words_per_cue=4,
+        pop_animation=True,
     ),
     "streamer": _style(
         "streamer",
