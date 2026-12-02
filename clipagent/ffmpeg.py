@@ -238,11 +238,17 @@ def build_facecam_filter_complex(
         band = height - top_h
         if content_fit == "contain":
             # Contenu intégral sur fond flouté (aucun texte coupé sur les côtés).
+            # Si la webcam est incrustée en bas de la source, on exclut sa bande
+            # du flux haut pour ne pas afficher deux fois le visage du streamer.
+            top_crop = ""
+            if frame_h > 0 and y > int(frame_h * 0.42) and (y + h) >= int(frame_h * 0.80):
+                clean_h = max(16, (y // 2) * 2)
+                top_crop = f"crop=iw:{clean_h}:0:0,"
             parts.append(
                 f"[main]split=3[ctbg][ct][cam];"
-                f"[ctbg]{normalize}scale={width}:{top_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"[ctbg]{normalize}{top_crop}scale={width}:{top_h}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={width}:{top_h}:(iw-ow)/2:(ih-oh)/2,boxblur=28:4,eq=brightness=-0.10,setsar=1[cblur];"
-                f"[ct]{normalize}scale={width}:{top_h}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                f"[ct]{normalize}{top_crop}scale={width}:{top_h}:force_original_aspect_ratio=decrease:flags=lanczos,"
                 f"scale=trunc(iw/2)*2:trunc(ih/2)*2,{content_quality}setsar=1[cfg];"
                 f"[cblur][cfg]overlay=0:(H-h)/2,pad={width}:{height}:0:0:color=black[ctop];"
                 f"[cam]{normalize}crop={w}:{h}:{x}:{y},"

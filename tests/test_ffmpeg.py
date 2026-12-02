@@ -138,4 +138,5 @@ def test_build_facecam_cam_bottom_contain_uses_blurred_backdrop():
     )
     assert "boxblur=" in chain
     assert "force_original_aspect_ratio=decrease" in chain
+    assert "crop=iw:468:0:0" in chain
     assert "overlay=0:1267" in chain
