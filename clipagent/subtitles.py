@@ -249,9 +249,10 @@ def write_clip_ass(
             for idx, line in enumerate(lines):
                 prefix = f"{anim}\\1a&HFF&\\fs{font_size}" if idx == 0 else f"\\1a&HFF&\\fs{font_size}"
                 box_formatted.append(f"{{{prefix}}}{_escape_ass(line)}")
+            box_payload = "\\N".join(box_formatted)
             events.append(
                 f"Dialogue: 1,{_ass_time(hook_start)},{_ass_time(hook_end)},"
-                f"HookBox,,0,0,0,,{'\\N'.join(box_formatted)}"
+                f"HookBox,,0,0,0,,{box_payload}"
             )
             events.append(
                 f"Dialogue: 2,{_ass_time(hook_start)},{_ass_time(hook_end)},"

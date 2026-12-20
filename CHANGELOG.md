@@ -58,5 +58,6 @@ Shorts scriptés et automatisation YouTube.
   à cause du LLM.
 - Compatibilité wheels : inclut `clipagent.api`, les assets web et les modèles
   de détection du visage.
+- Compatibilité Python 3.10/3.11 des f-strings ASS (hook avec boîte de fond).
 
 [0.1.0]: https://github.com/oussamakaddech/video-clip-agent/releases/tag/v0.1.0
