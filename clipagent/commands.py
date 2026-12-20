@@ -34,6 +34,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         "language": getattr(args, "language", None),
         "hook_enabled": False if getattr(args, "no_hook", False) else None,
         "hook_duration": getattr(args, "hook_duration", None),
+        "camera_mode": getattr(args, "camera_mode", None),
+        "tighten_silences": getattr(args, "tighten_silences", None),
         "max_chunks": getattr(args, "max_chunks", None),
         "min_clip_seconds": getattr(args, "min_clip", None),
         "max_clip_seconds": getattr(args, "max_clip", None),

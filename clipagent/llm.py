@@ -70,10 +70,13 @@ HOOK_GUIDANCE = """
 HOOK (accroche des 3 premières secondes — format TikTok / Reels / Shorts)
 Pour chaque extrait, renseigne `hook` : une accroche courte
 - 4 à 9 mots, 45 caractères maximum ;
-- qui donne envie de rester (question, chiffre, promesse, contradiction) ;
-- compréhensible seule, sans le contexte de la vidéo ;
+- qui crée une curiosité immédiate : question, chiffre, promesse, contradiction ou avertissement ;
+- qui commence par le mot le plus fort ou le plus surprenant (jamais par « Bonjour » ou « Alors ») ;
+- qui se termine par le mot clé à retenir : c'est lui qui sera mis en couleur à l'écran ;
+- compréhensible seule, sans le contexte de la vidéo, et fidèle au début de l'extrait ;
 - dans la langue du contenu de la vidéo ;
-- pas de ponctuation finale, pas d'introduction, pas de nom de l'auteur.
+- pas de ponctuation finale, pas d'introduction, pas de nom de l'auteur, pas de question creuse
+  (« Tu savais que ? »), pas de clickbait sans rapport avec la parole.
 
 Exemples (français) : « Et si l'IA faisait tout le montage ? », « On a doublé l'engagement en un mois ».
 Exemples (arabe) : « هل يمكن للذكاء الاصطناعي أن يقص الفيديو؟ », « ضاعفنا التفاعل في شهر واحد ».

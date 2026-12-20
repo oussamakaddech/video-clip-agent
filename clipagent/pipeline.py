@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
+from .editing import EditPlan, build_edit_plan, normalize_camera_mode
 from .ffmpeg import FFmpegError, concat_clips, probe, render_clip, render_thumbnail
 from .hooks import resolve_hook
 from .models import Clip, ClipProposal
@@ -240,18 +241,62 @@ def plan_clips(
     return plan
 
 
-def _detect_face(video: Path, duration: float, style=None, *, samples: int = 8):
-    """Cherche le visage du streamer (boîte ou région caméra selon le style)."""
+def build_clip_edit_plan(
+    clip: Clip,
+    transcript: Transcript | None,
+    style: ClipStyle,
+    settings: Settings,
+    *,
+    origin: float,
+    has_facecam: bool,
+) -> EditPlan:
+    """Plan de montage d'un extrait (silences + changements de caméra).
+
+    ``origin`` est le début du clip dans le référentiel des segments :
+    ``clip.start`` quand la transcription est absolue (VOD), l'offset du
+    fragment quand elle est relative au fragment (mode navigateur).
+    """
+    segments = list(transcript.segments) if transcript is not None else []
+    return build_edit_plan(
+        duration=clip.duration,
+        segments=segments,
+        origin=origin,
+        style=style,
+        camera_mode=getattr(settings, "camera_mode", None),
+        tighten=getattr(settings, "tighten_silences", None),
+        has_facecam=has_facecam,
+        hook_duration=style.hook_duration if getattr(style, "hook_enabled", True) else 0.0,
+    )
+
+
+def _detect_face(video: Path, duration: float, style=None, *, samples: int = 8, start: float = 0.0):
+    """Cherche le visage du streamer (boîte ou région caméra selon le style).
+
+    L'échantillonnage se fait **dans l'extrait** (``start`` → ``start+duration``) :
+    chercher au début de la VOD donnerait le visage d'une autre scène et un
+    mauvais cadrage.
+    """
     try:
         from .facecam import detect_face_in_video, detect_webcam_panel
 
-        box = detect_face_in_video(video, samples=samples, duration=max(10.0, duration))
+        box = detect_face_in_video(
+            video,
+            samples=samples,
+            start=max(0.0, start),
+            duration=max(10.0, duration),
+        )
         if box is None:
             return None
         if style is not None and getattr(style, "facecam_layout", "") == "cam-bottom":
             band_ratio = max(0.2, 1.0 - getattr(style, "facecam_top_ratio", 0.67))
             cam_aspect = min(1.35, 1080.0 / (1920.0 * band_ratio))
-            panel = detect_webcam_panel(video, box, samples=min(6, samples), duration=max(10.0, duration))
+            panel = detect_webcam_panel(
+                video,
+                box,
+                samples=min(6, samples),
+                start=max(0.0, start),
+                duration=max(10.0, duration),
+            )
             region = box.camera_region(
                 getattr(style, "facecam_region", 1.2), aspect=cam_aspect, panel=panel
             )
@@ -287,6 +332,36 @@ def render_plan(
         clip_path = out_dir / f"{stem}_{clip.index:02d}_{safe_title}.mp4"
         ass_path: Path | None = None
         hook_text = ""
+        face_box = None
+        camera_mode = normalize_camera_mode(getattr(settings, "camera_mode", None), style)
+        if style.facecam_enabled and camera_mode != "off" and video:
+            face_box = _detect_face(
+                Path(video),
+                clip.duration,
+                style,
+                samples=getattr(settings, "facecam_samples", 8),
+                start=clip.start,
+            )
+            if face_box is None:
+                plan.warnings.append(f"Visage non détecté pour l'extrait #{clip.index} : rendu sans face cam.")
+
+        edit_plan = build_clip_edit_plan(
+            clip,
+            transcript,
+            style,
+            settings,
+            origin=clip.start,
+            has_facecam=face_box is not None,
+        )
+        use_edit = edit_plan.needs_edit
+        render_face = face_box
+        if not use_edit:
+            layout = edit_plan.shots[0].layout if edit_plan.shots else "full"
+            if layout == "full":
+                render_face = None
+        if use_edit:
+            clip.edit = edit_plan.to_dict()
+
         if transcript is not None:
             if style.hook_enabled:
                 hook_text = resolve_hook(
@@ -302,18 +377,9 @@ def render_plan(
                     out_dir / f"{stem}_{clip.index:02d}.ass",
                     style,
                     hook_text=hook_text,
+                    edit_plan=edit_plan if use_edit else None,
                 )
         clip.hook = hook_text
-        face_box = None
-        if style.facecam_enabled and video:
-            face_box = _detect_face(
-                Path(video),
-                clip.duration,
-                style,
-                samples=getattr(settings, "facecam_samples", 8),
-            )
-            if face_box is None:
-                plan.warnings.append(f"Visage non détecté pour l'extrait #{clip.index} : rendu sans face cam.")
         try:
             render_clip(
                 video,
@@ -323,7 +389,8 @@ def render_plan(
                 settings=settings,
                 subtitles=ass_path,
                 style=style,
-                face_box=face_box,
+                face_box=render_face,
+                edit_plan=edit_plan if use_edit else None,
             )
         except FFmpegError as exc:
             plan.warnings.append(f"Rendu de l'extrait #{clip.index} impossible : {exc}")
@@ -397,6 +464,17 @@ def render_plan_remote(
 
         # Le fragment téléchargé démarre à section_start : on coupe au bon offset.
         offset = max(0.0, clip.start - section_start)
+        edit_plan = build_clip_edit_plan(
+            clip,
+            transcript,
+            style,
+            settings,
+            origin=offset,
+            has_facecam=False,
+        )
+        use_edit = edit_plan.needs_edit
+        if use_edit:
+            clip.edit = edit_plan.to_dict()
         ass_path: Path | None = None
         hook_text = ""
         if transcript is not None:
@@ -416,6 +494,7 @@ def render_plan_remote(
                     absolute=False,   # le fragment démarre à 0
                     hook_text=hook_text,
                     offset=offset,
+                    edit_plan=edit_plan if use_edit else None,
                 )
         clip.hook = hook_text
         try:
@@ -427,6 +506,7 @@ def render_plan_remote(
                 settings=settings,
                 subtitles=ass_path,
                 style=style,
+                edit_plan=edit_plan if use_edit else None,
             )
         except FFmpegError as exc:
             plan.warnings.append(f"Rendu de l'extrait #{clip.index} impossible : {exc}")

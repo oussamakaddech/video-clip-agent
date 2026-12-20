@@ -17,10 +17,32 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from .hooks import _is_rtl, hook_lines
+from .hooks import _is_rtl, hook_lines, strongest_word_index
 from .models import Clip
 from .styles import _ass_color
 from .transcript import Transcript
+
+
+def _hook_payload_line(
+    line: str,
+    prefix: str,
+    *,
+    highlight: int | None = None,
+    accent_ass: str = "",
+    base_ass: str = "",
+) -> str:
+    """Formate une ligne d'accroche, avec mise en couleur optionnelle d'un mot."""
+    if highlight is None:
+        return f"{{{prefix}}}{_escape_ass(line)}"
+    words = str(line).split()
+    rendered: list[str] = []
+    for index, word in enumerate(words):
+        safe = _escape_ass(word)
+        if index == highlight:
+            rendered.append(f"{{\\c{accent_ass}&}}{safe}{{\\c{base_ass}&}}")
+        else:
+            rendered.append(safe)
+    return f"{{{prefix}}}{' '.join(rendered)}"
 
 
 def _ass_time(seconds: float) -> str:
@@ -82,22 +104,70 @@ def _allocate_spans(items: list[str], start: float, end: float) -> list[tuple[fl
     return spans
 
 
+def subtitle_margin_for_layout(style, layout: str, *, canvas_height: int = 1920) -> int:
+    """Marge basse des sous-titres selon le cadrage du plan.
+
+    - ``cam-bottom`` / ``split`` / ``blur`` : les sous-titres remontent au-dessus
+      du bandeau caméra (sinon ils passent dessous) ;
+    - ``pip`` : si le visage est centré en bas, même contrainte ; s'il est dans
+      un coin, la marge normale du style suffit ;
+    - ``full`` : marge normale du style (jamais collée au bord bas).
+    """
+    base = int(style.subtitle.margin_v)
+    top_ratio = float(getattr(style, "facecam_top_ratio", 0.67) or 0.67)
+    band_margin = int(canvas_height * (1 - top_ratio)) + 30
+    if layout in {"cam-bottom", "split", "blur", "blurred"}:
+        return band_margin
+    if layout in {"pip", "circle", "cam-pip"}:
+        position = str(getattr(style, "facecam_position", "bottom-center") or "bottom-center")
+        if position == "bottom-center":
+            return band_margin
+        return max(base, 200)
+    return max(base, 200)
+
+
+def _position_tag(style, layout: str | None, *, canvas_height: int = 1920) -> str:
+    """Tag ASS qui repositionne les sous-titres pour un cadrage donné."""
+    if layout is None:
+        return ""
+    margin = subtitle_margin_for_layout(style, layout, canvas_height=canvas_height)
+    alignment = int(getattr(style.subtitle, "alignment", 2) or 2)
+    if alignment != 2:
+        return ""
+    return f"\\an2\\pos(540,{canvas_height - margin})"
+
+
 def _build_segment_events(
     text: str,
     start: float,
     end: float,
     style,
+    *,
+    position_for=None,
 ) -> list[str]:
-    """Génère les événements ASS d'un segment selon le mode du style."""
+    """Génère les événements ASS d'un segment selon le mode du style.
+
+    ``position_for(time)`` (optionnel) renvoie le tag de positionnement du plan
+    actif à un instant donné (changements de caméra d'un montage multi-plans).
+    """
     caption_mode = getattr(style, "caption_mode", "segment")
     is_rtl = (style.is_rtl() if hasattr(style, "is_rtl") else False) or _is_rtl(text)
     if style.subtitle.uppercase and not is_rtl:
         text = text.upper()
 
+    def tag_for(moment: float) -> str:
+        if position_for is None:
+            return ""
+        tag = str(position_for(moment) or "")
+        return f"{{{tag}}}" if tag else ""
+
     # En RTL (arabe…) ou en mode segment classique : un événement par segment.
     if is_rtl or caption_mode == "segment":
         payload = _escape_ass(text).replace("\n", "\\N")
-        return [f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Sub,,0,0,0,,{payload}"]
+        return [
+            f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Sub,,0,0,0,,"
+            f"{tag_for((start + end) / 2.0)}{payload}"
+        ]
 
     words_per_cue = max(1, int(getattr(style, "words_per_cue", 3) or 3))
     groups = _split_word_groups(text, max_words=words_per_cue)
@@ -115,7 +185,8 @@ def _build_segment_events(
             if g_end <= g_start:
                 continue
             events.append(
-                f"Dialogue: 0,{_ass_time(g_start)},{_ass_time(g_end)},Sub,,0,0,0,,{anim}{_escape_ass(g_text)}"
+                f"Dialogue: 0,{_ass_time(g_start)},{_ass_time(g_end)},Sub,,0,0,0,,"
+                f"{tag_for((g_start + g_end) / 2.0)}{anim}{_escape_ass(g_text)}"
             )
         return events
 
@@ -139,7 +210,7 @@ def _build_segment_events(
             prefix = r"{\fscx94\fscy94\t(0,70,\fscx100\fscy100)}" if (pop_anim and idx == 0) else ""
             events.append(
                 f"Dialogue: 0,{_ass_time(w_start)},{_ass_time(w_end)},Sub,,0,0,0,,"
-                f"{prefix}{' '.join(rendered_words)}"
+                f"{tag_for((w_start + w_end) / 2.0)}{prefix}{' '.join(rendered_words)}"
             )
     return events
 
@@ -166,8 +237,21 @@ def write_clip_ass(
     absolute: bool = True,
     hook_text: str = "",
     offset: float = 0.0,
+    timeline=None,
+    edit_plan=None,
 ) -> Path:
-    """Écrit le fichier ASS d'un extrait (sous-titres + accroche)."""
+    """Écrit le fichier ASS d'un extrait (sous-titres + accroche).
+
+    ``timeline`` (``editing.Timeline``) ou ``edit_plan`` (``editing.EditPlan``)
+    recal(e)nt les événements et l'accroche sur le **temps de sortie** du montage
+    (0 = première image du clip rendu, après coupes de silences et changements
+    de plans). Avec ``edit_plan``, chaque sous-titre est aussi repositionné selon
+    le cadrage du plan actif (plein cadre vs bandeau caméra). Sans l'un ni
+    l'autre, le référentiel historique (source absolue ou fragment) est conservé
+    tel quel.
+    """
+    if edit_plan is not None:
+        timeline = edit_plan.timeline
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -209,8 +293,16 @@ def write_clip_ass(
         win_start, win_end = clip.start, clip.end
     else:
         win_start, win_end = offset, offset + clip.duration
+    reference_start = clip.start if absolute else offset
 
     events: list[str] = []
+
+    def layout_position(moment: float) -> str:
+        layout = edit_plan.layout_at(moment, output=True)
+        return _position_tag(style, layout)
+
+    position_for = layout_position if edit_plan is not None else None
+
     if getattr(style, "show_subtitles", True):
         for segment in transcript.window(win_start, win_end):
             if absolute:
@@ -218,9 +310,19 @@ def write_clip_ass(
             else:
                 start = max(0.0, segment.start)
                 end = min(offset + clip.duration, segment.end)
+            if timeline is not None:
+                # Temps local source (0 = début du clip) → temps de sortie.
+                local_start = max(0.0, start - reference_start)
+                local_end = max(0.0, end - reference_start)
+                start = timeline.map_time(local_start)
+                end = timeline.map_time(local_end)
             if end <= start:
                 continue
-            events.extend(_build_segment_events(segment.text, start, end, style))
+            events.extend(
+                _build_segment_events(
+                    segment.text, start, end, style, position_for=position_for
+                )
+            )
 
     if hook_text:
         lines = hook_lines(hook_text, max_chars_per_line=max(18, style.hook_max_chars // 2))
@@ -235,14 +337,42 @@ def write_clip_ass(
             if getattr(style, "hook_animation", False)
             else ""
         )
+        # Emphase : un seul mot mis en couleur, seulement sur une accroche
+        # assez longue (≥ 3 mots) pour ne pas casser les hooks courts.
+        emphasis = None
+        accent_ass = ""
+        base_ass = _ass_color(style.hook_style.primary)
+        if getattr(style, "hook_emphasis", False) and getattr(style, "hook_accent_color", None):
+            if len(" ".join(lines).split()) >= 3:
+                emphasis = strongest_word_index(lines)
+                accent_ass = _ass_color(style.hook_accent_color)
         formatted = []
         for idx, line in enumerate(lines):
             prefix = f"{anim}\\fs{font_size}" if idx == 0 else f"\\fs{font_size}"
-            formatted.append(f"{{{prefix}}}{_escape_ass(line)}")
+            highlight = None
+            if emphasis is not None and emphasis[0] == idx:
+                highlight = emphasis[1]
+            formatted.append(
+                _hook_payload_line(
+                    line,
+                    prefix,
+                    highlight=highlight,
+                    accent_ass=accent_ass,
+                    base_ass=base_ass,
+                )
+            )
         payload = "\\N".join(formatted)
-        # L'accroche doit démarrer au début de la coupe (output 0 s).
-        hook_start = clip.start if absolute else offset
-        hook_end = hook_start + style.hook_duration
+        # L'accroche démarre au début du clip rendu (0 s en montage, ou début
+        # de coupe dans le référentiel historique).
+        if timeline is not None:
+            hook_start = 0.0
+            hook_end = min(
+                style.hook_duration,
+                timeline.duration if timeline.duration > 0 else clip.duration,
+            )
+        else:
+            hook_start = clip.start if absolute else offset
+            hook_end = hook_start + style.hook_duration
         if hook_box_color:
             # Boîte pleine derrière un texte blanc détouré (exactement comme StreamLadder).
             box_formatted = []
@@ -265,10 +395,15 @@ def write_clip_ass(
             )
 
     if not events and getattr(style, "show_subtitles", True):
-        fallback_start = clip.start if absolute else offset
+        if timeline is not None:
+            fallback_start = 0.0
+            fallback_end = timeline.duration if timeline.duration > 0 else clip.duration
+        else:
+            fallback_start = clip.start if absolute else offset
+            fallback_end = fallback_start + clip.duration
         events.append(
             f"Dialogue: 0,{_ass_time(fallback_start)},"
-            f"{_ass_time(fallback_start + clip.duration)},Sub,,0,0,0,,{_escape_ass(clip.title)}"
+            f"{_ass_time(fallback_end)},Sub,,0,0,0,,{_escape_ass(clip.title)}"
         )
 
     path.write_text("\n".join(header + events) + "\n", encoding="utf-8")

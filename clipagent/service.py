@@ -52,6 +52,8 @@ class ClipRequest:
     logo: str | None = None
     subtitles: bool = True
     facecam: bool | None = None
+    camera_mode: str | None = None
+    tighten_silences: bool | None = None
 
     def settings(self) -> Settings:
         """Construit les réglages à partir de la demande + de l'environnement."""
@@ -66,6 +68,8 @@ class ClipRequest:
             instruction=self.instruction,
             logo=self.logo,
             burn_subtitles=self.subtitles,
+            camera_mode=self.camera_mode,
+            tighten_silences=self.tighten_silences,
         )
         return settings
 

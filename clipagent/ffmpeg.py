@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Settings
+from .editing import EditPlan
 
 
 class FFmpegError(RuntimeError):
@@ -171,6 +172,49 @@ def build_zoom_filter(width: int, height: int, zoom: float, *, fps: int = 25) ->
     )
 
 
+def build_punch_filter(
+    width: int,
+    height: int,
+    zoom: float,
+    *,
+    focus_x: float = 0.5,
+    focus_y: float = 0.5,
+) -> str:
+    """Zoom *punch-in* statique : recadre puis remet à la taille de sortie.
+
+    Contrairement à ``build_zoom_filter`` (zoom progressif Ken Burns), ce
+    cadrage est fixe pendant tout le plan : c'est la coupe entre deux plans
+    qui crée l'effet de zoom (montage punch-in). ``focus_x`` / ``focus_y``
+    déplacent la fenêtre de recadrage (0 = bord gauche/haut, 1 = droite/bas).
+    """
+    if zoom is None or zoom <= 1.001:
+        return ""
+    zoom = min(max(float(zoom), 1.001), 4.0)
+    crop_w = max(2, int(round(width / zoom / 2.0)) * 2)
+    crop_h = max(2, int(round(height / zoom / 2.0)) * 2)
+    crop_w = min(crop_w, max(2, width - (width % 2)))
+    crop_h = min(crop_h, max(2, height - (height % 2)))
+    fx = min(1.0, max(0.0, float(focus_x)))
+    fy = min(1.0, max(0.0, float(focus_y)))
+    x = int(round((width - crop_w) * fx))
+    y = int(round((height - crop_h) * fy))
+    return (
+        f"crop={crop_w}:{crop_h}:{x}:{y},"
+        f"scale={width}:{height}:flags=lanczos"
+    )
+
+
+def _hex_rgb(color: str) -> tuple[int, int, int]:
+    """Convertit ``#RRGGBB`` (ou ``#RRGGBBAA``) en triplet RGB 0-255."""
+    value = str(color or "#FFFFFF").lstrip("#")
+    if len(value) not in {6, 8}:
+        value = "FFFFFF"
+    try:
+        return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+    except ValueError:
+        return 255, 255, 255
+
+
 def build_facecam_filter_complex(
     width: int,
     height: int,
@@ -190,17 +234,26 @@ def build_facecam_filter_complex(
     contrast: float | None = None,
     saturation: float | None = None,
     vignette: bool = False,
+    border: int = 0,
+    border_color: str = "#FFFFFF",
+    input_label: str = "main",
+    output_label: str = "v",
 ) -> str:
     """Chaîne de filtres « face cam ».
 
     - ``layout="split"`` : écran divisé — contenu sur les 2/3 du haut,
       visage du streamer sur le 1/3 du bas (format court) ;
     - ``layout="blurred"`` : contenu net en haut sur un fond flouté ;
-    - ``shape="circle"`` : le visage est détouré en cercle (alpha via ``geq``).
+    - ``layout="pip"`` : contenu plein cadre + visage en incrustation ;
+    - ``shape="circle"`` : le visage est détouré en cercle (alpha via ``geq``) ;
+    - ``border`` : liseré coloré autour du visage en incrustation (PiP).
 
     Les webm produits par MediaRecorder déclarent parfois une résolution
     d'en-tête fausse (ex. 284x160 pour des frames en 1280x720) : on normalise
     donc la taille **avant** le recadrage, sinon ffmpeg refuse le crop.
+
+    ``input_label`` / ``output_label`` permettent d'utiliser cette chaîne dans
+    un graphe multi-entrées (rendu multi-plans) sans changer le défaut.
     """
     x = int(max(0, face.x))  # type: ignore[attr-defined]
     y = int(max(0, face.y))  # type: ignore[attr-defined]
@@ -209,6 +262,8 @@ def build_facecam_filter_complex(
     frame_w = int(getattr(face, "frame_width", 0) or 0)
     frame_h = int(getattr(face, "frame_height", 0) or 0)
     normalize = f"scale={frame_w}:{frame_h}:flags=lanczos," if frame_w > 0 and frame_h > 0 else ""
+    border = max(0, int(border or 0))
+    face_size_out = face_size + 2 * border
 
     quality_chain = _build_quality_chain(
         sharpen=sharpen,
@@ -219,17 +274,38 @@ def build_facecam_filter_complex(
     )
     quality_prefix = f",{quality_chain}" if quality_chain else ""
 
-    face_chain = f"[face]{normalize}crop={w}:{h}:{x}:{y},scale={face_size}:{face_size}:flags=lanczos{quality_prefix}"
+    face_chain = (
+        f"[face]{normalize}crop={w}:{h}:{x}:{y},"
+        f"scale={face_size}:{face_size}:flags=lanczos{quality_prefix}"
+    )
     if shape == "circle":
         radius = face_size / 2
+        if border > 0:
+            outer_radius = face_size_out / 2
+            cr, cg, cb = _hex_rgb(border_color)
+            face_chain += (
+                f",format=rgba,pad={face_size_out}:{face_size_out}:{border}:{border}:color=0x00000000,"
+                f"geq=r='if(lt(pow(X-{outer_radius:.0f},2)+pow(Y-{outer_radius:.0f},2),{radius * radius:.0f}),r(X,Y),{cr})':"
+                f"g='if(lt(pow(X-{outer_radius:.0f},2)+pow(Y-{outer_radius:.0f},2),{radius * radius:.0f}),g(X,Y),{cg})':"
+                f"b='if(lt(pow(X-{outer_radius:.0f},2)+pow(Y-{outer_radius:.0f},2),{radius * radius:.0f}),b(X,Y),{cb})':"
+                f"a='if(lt(pow(X-{outer_radius:.0f},2)+pow(Y-{outer_radius:.0f},2),{outer_radius * outer_radius:.0f}),255,0)'"
+            )
+        else:
+            face_chain += (
+                ",format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
+                f"a='if(lt(pow(X-{radius:.0f},{2})+pow(Y-{radius:.0f},{2}),{radius * radius:.0f}),255,0)'"
+            )
+    elif border > 0:
+        cr, cg, cb = _hex_rgb(border_color)
         face_chain += (
-            ",format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
-            f"a='if(lt(pow(X-{radius:.0f},{2})+pow(Y-{radius:.0f},{2}),{radius * radius:.0f}),255,0)'"
+            f",pad={face_size_out}:{face_size_out}:{border}:{border}:"
+            f"color=0x{cr:02X}{cg:02X}{cb:02X}"
         )
     face_chain += "[facec]"
 
     parts: list[str] = []
     content_quality = f"{quality_chain}," if quality_chain else ""
+    source = f"[{input_label}]"
 
     if layout == "cam-bottom":
         # Layout « référence » : contenu sur le haut, caméra du streamer
@@ -245,7 +321,7 @@ def build_facecam_filter_complex(
                 clean_h = max(16, (y // 2) * 2)
                 top_crop = f"crop=iw:{clean_h}:0:0,"
             parts.append(
-                f"[main]split=3[ctbg][ct][cam];"
+                f"{source}split=3[ctbg][ct][cam];"
                 f"[ctbg]{normalize}{top_crop}scale={width}:{top_h}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={width}:{top_h}:(iw-ow)/2:(ih-oh)/2,boxblur=28:4,eq=brightness=-0.10,setsar=1[cblur];"
                 f"[ct]{normalize}{top_crop}scale={width}:{top_h}:force_original_aspect_ratio=decrease:flags=lanczos,"
@@ -276,7 +352,7 @@ def build_facecam_filter_complex(
                             f"scale={width}:{top_h}:flags=lanczos"
                         )
             parts.append(
-                f"[main]split=2[ct][cam];"
+                f"{source}split=2[ct][cam];"
                 f"{ct_chain},{content_quality}setsar=1,"
                 f"pad={width}:{height}:0:0:color=black[ctop];"
                 f"[cam]{normalize}crop={w}:{h}:{x}:{y},"
@@ -287,9 +363,9 @@ def build_facecam_filter_complex(
     elif layout == "split":
         # Écran divisé : contenu net sur les 2/3 du haut (fond flouté pour
         # combler la letterbox), visage du streamer dans le 1/3 du bas.
-        face_y = height - face_size - margin
+        face_y = height - face_size_out - margin
         parts.append(
-            f"[main]split=3[bg][ct][face];"
+            f"{source}split=3[bg][ct][face];"
             f"[bg]{normalize}scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={width}:{height}:(iw-ow)/2:(ih-oh)/2,boxblur=24:3[blurred];"
             f"[ct]{normalize}scale={width}:-2:flags=lanczos{quality_prefix}[ctop];"
@@ -297,10 +373,19 @@ def build_facecam_filter_complex(
         )
         parts.append(face_chain)
         parts.append(f"[bg2][facec]overlay=(W-w)/2:{face_y}[ov]")
+    elif layout in {"pip", "circle", "cam-pip"}:
+        # Contenu plein cadre et visage en incrustation (PiP).
+        parts.append(
+            f"{source}split=2[cbase][face];"
+            f"[cbase]{normalize}scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={width}:{height}:(iw-ow)/2:(ih-oh)/2,{content_quality}setsar=1,format=yuv420p[bg]"
+        )
+        parts.append(face_chain)
+        parts.append("[bg][facec]overlay=" + _overlay_position(position, margin) + "[ov]")
     elif content_top:
         # Fond flouté (copie agrandie) + contenu net en haut.
         parts.append(
-            f"[main]split=3[bg][ct][face];"
+            f"{source}split=3[bg][ct][face];"
             f"[bg]{normalize}scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={width}:{height}:(iw-ow)/2:(ih-oh)/2,boxblur=24:3[blurred];"
             f"[ct]{normalize}scale={width}:-2:flags=lanczos{quality_prefix}[ctop];"
@@ -310,7 +395,8 @@ def build_facecam_filter_complex(
         parts.append("[bg2][facec]overlay=" + _overlay_position(position, margin) + "[ov]")
     else:
         parts.append(
-            f"[main]{normalize}scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"{source}split=2[cbase][face];"
+            f"[cbase]{normalize}scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={width}:{height}:(iw-ow)/2:(ih-oh)/2,{content_quality}setsar=1,format=yuv420p[bg]"
         )
         parts.append(face_chain)
@@ -327,15 +413,15 @@ def build_facecam_filter_complex(
         if str(subs).lower().endswith(".ass"):
             # Un ASS porte ses propres styles : ne surtout pas les écraser
             # (sinon l'accroche et les sous-titres perdent leur position).
-            parts.append(f"[{ov_label}]subtitles='{sub_path}'[v]")
+            parts.append(f"[{ov_label}]subtitles='{sub_path}'[{output_label}]")
         else:
             style = (
                 "FontName=Arial,FontSize=48,PrimaryColour=&H00FFFFFF,"
                 "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=1,MarginV=90,Alignment=2"
             )
-            parts.append(f"[{ov_label}]subtitles='{sub_path}':force_style='{style}'[v]")
+            parts.append(f"[{ov_label}]subtitles='{sub_path}':force_style='{style}'[{output_label}]")
     else:
-        parts.append(f"[{ov_label}]null[v]")
+        parts.append(f"[{ov_label}]null[{output_label}]")
     return ";".join(parts)
 
 
@@ -444,6 +530,20 @@ def build_audio_filter(*, normalize: bool = True) -> str:
     return "highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=11"
 
 
+def _subtitle_filter(subtitles: str | Path, *, subtitle_size: int | None = None) -> str:
+    """Filtre ``subtitles`` : un ASS garde ses styles, un SRT est stylé ici."""
+    sub_path = escape_filter_path(subtitles)
+    if str(subtitles).lower().endswith(".ass"):
+        # Un fichier ASS porte ses propres styles : ne surtout pas les écraser.
+        return f"subtitles='{sub_path}'"
+    size = subtitle_size if subtitle_size else 14
+    style = (
+        f"FontName=Arial,FontSize={size},PrimaryColour=&H00FFFFFF,"
+        "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=48,Alignment=2"
+    )
+    return f"subtitles='{sub_path}':force_style='{style}'"
+
+
 def _double_rate(rate: str) -> str:
     """Double un débit exprimé en bits/s ('8M' -> '16777216')."""
     text = str(rate).strip().upper()
@@ -482,6 +582,7 @@ def build_cut_command(
     face_margin: int = 140,
     face_layout: str = "split",
     face_top_ratio: float = 0.67,
+    face_border: int = 0,
     content_fit: str = "cover",
     logo: str | Path | None = None,
     logo_size: int = 120,
@@ -525,6 +626,7 @@ def build_cut_command(
             contrast=contrast,
             saturation=saturation,
             vignette=vignette,
+            border=face_border,
         )
         _label, logo_inputs = build_overlay_chain(
             "v", width=width, height=height, logo=logo, logo_size=logo_size
@@ -564,18 +666,7 @@ def build_cut_command(
             filters.append(quality_chain)
 
         if subtitles:
-            sub_path = escape_filter_path(subtitles)
-            is_ass = str(subtitles).lower().endswith(".ass")
-            if is_ass:
-                # Un fichier ASS porte ses propres styles : ne surtout pas les écraser.
-                filters.append(f"subtitles='{sub_path}'")
-            else:
-                size = subtitle_size if subtitle_size else 14
-                style = (
-                    f"FontName=Arial,FontSize={size},PrimaryColour=&H00FFFFFF,"
-                    "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=48,Alignment=2"
-                )
-                filters.append(f"subtitles='{sub_path}':force_style='{style}'")
+            filters.append(_subtitle_filter(subtitles, subtitle_size=subtitle_size))
 
         vf_chain = ",".join(filters)
         _label, logo_inputs = build_overlay_chain(
@@ -622,6 +713,235 @@ def build_cut_command(
         "-movflags", "+faststart",
         str(output),
     ]
+    return command
+
+
+def build_edit_command(
+    ffmpeg: str,
+    video: str | Path,
+    output: str | Path,
+    *,
+    plan: EditPlan,
+    clip_start: float = 0.0,
+    width: int = 1080,
+    height: int = 1920,
+    aspect: str = "9:16",
+    subtitles: str | Path | None = None,
+    crop: str | None = "center",
+    fps: int = 30,
+    face_box: object | None = None,
+    face_size: int = 320,
+    face_position: str = "bottom-center",
+    face_shape: str = "circle",
+    face_margin: int = 140,
+    face_layout: str = "split",
+    face_top_ratio: float = 0.67,
+    face_border: int = 0,
+    content_fit: str = "cover",
+    logo: str | Path | None = None,
+    logo_size: int = 120,
+    sharpen: float = 0.6,
+    enhance: bool = True,
+    contrast: float | None = None,
+    saturation: float | None = None,
+    vignette: bool = False,
+    audio_normalize: bool = True,
+    crf: int = 18,
+    encoder: str = "libx264",
+    preset: str = "medium",
+    audio_bitrate: str = "192k",
+    max_rate: str = "8M",
+    with_audio: bool = True,
+    seek: str = "input",
+) -> list[str]:
+    """Commande de rendu **multi-plans** (coupes caméra + silences resserrés).
+
+    Chaque morceau du plan est ouvert par son propre seek (``-ss`` avant
+    ``-i``) : ffmpeg ne décode que les plages utiles, et la sortie concaténée
+    démarre à 0 — les sous-titres sont donc écrits dans le référentiel de
+    sortie (``Timeline.map_time``). Les filtres de cadrage (punch-in, face cam
+    cam-bottom / PiP / split) sont appliqués morceau par morceau, puis les
+    sous-titres et le logo par-dessus le flux concaténé.
+
+    ``seek="filter"`` ouvre la source par morceau sans seek d'entrée et découpe
+    avec ``trim``/``atrim`` : plus sûr pour les webm MediaRecorder des
+    fragments navigateur (sans table de cues fiable), au prix d'un décodage
+    complet du (court) fragment par morceau.
+    """
+    from .editing import Shot as _Shot
+
+    pieces: list[_Shot] = list(plan.pieces)
+    if not pieces:
+        raise FFmpegError("Plan de montage vide : aucun morceau à rendre.")
+    filter_seek = str(seek or "input").lower() == "filter"
+
+    command = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error"]
+    for piece in pieces:
+        source_start = max(0.0, float(clip_start) + piece.start)
+        duration = max(0.05, piece.duration)
+        if filter_seek:
+            command += ["-i", str(video)]
+        else:
+            command += [
+                "-ss", f"{source_start:.3f}",
+                "-t", f"{duration:.3f}",
+                "-i", str(video),
+            ]
+
+    logo_path = Path(logo) if logo else None
+    has_logo = bool(logo_path and logo_path.exists())
+    if has_logo:
+        command += ["-i", str(logo_path)]
+
+    quality = _build_quality_chain(
+        sharpen=sharpen,
+        enhance=enhance,
+        contrast=contrast,
+        saturation=saturation,
+        vignette=False,
+    )
+    parts: list[str] = []
+    camera_layouts = {"cam-bottom", "pip", "split", "blur", "circle", "cam-pip"}
+
+    for index, piece in enumerate(pieces):
+        source_start = max(0.0, float(clip_start) + piece.start)
+        source_end = max(source_start + 0.05, float(clip_start) + piece.end)
+        video_input = f"{index}:v"
+        if filter_seek:
+            trimmed = f"t{index}"
+            parts.append(
+                f"[{index}:v]trim=start={source_start:.3f}:end={source_end:.3f},"
+                f"setpts=PTS-STARTPTS[{trimmed}]"
+            )
+            video_input = trimmed
+        if (
+            piece.layout in camera_layouts
+            and face_box is not None
+        ):
+            layout = "blurred" if piece.layout == "blur" else piece.layout
+            chain = build_facecam_filter_complex(
+                width,
+                height,
+                face_box,
+                face_size=face_size,
+                position=face_position,
+                shape=face_shape,
+                margin=face_margin,
+                content_top=True,
+                subs=None,
+                layout=layout,
+                top_ratio=face_top_ratio,
+                content_fit=content_fit,
+                sharpen=sharpen,
+                enhance=enhance,
+                contrast=contrast,
+                saturation=saturation,
+                vignette=False,
+                border=face_border,
+                input_label=video_input,
+                output_label=f"raw{index}",
+            )
+            parts.append(chain)
+            parts.append(
+                f"[raw{index}]setpts=PTS-STARTPTS,fps={fps},setsar=1,format=yuv420p[v{index}]"
+            )
+        else:
+            if aspect == "9:16":
+                base = build_crop_filter(width, height, crop=crop)
+            else:
+                base = (
+                    f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                    f"pad={width}:{height}:-1:-1,setsar=1,format=yuv420p"
+                )
+            if filter_seek:
+                chain = f"[{video_input}]{base}"
+            else:
+                chain = f"[{video_input}]setpts=PTS-STARTPTS,{base}"
+            punch = build_punch_filter(
+                width,
+                height,
+                piece.zoom,
+                focus_x=piece.focus_x,
+                focus_y=piece.focus_y,
+            )
+            if punch:
+                chain += f",{punch}"
+            if quality:
+                chain += f",{quality}"
+            chain += f",fps={fps},setsar=1,format=yuv420p[v{index}]"
+            parts.append(chain)
+
+        if with_audio:
+            if filter_seek:
+                parts.append(
+                    f"[{index}:a]atrim=start={source_start:.3f}:end={source_end:.3f},"
+                    f"asetpts=PTS-STARTPTS,"
+                    f"aformat=sample_rates=48000:channel_layouts=stereo[a{index}]"
+                )
+            else:
+                parts.append(
+                    f"[{index}:a]asetpts=PTS-STARTPTS,"
+                    f"aformat=sample_rates=48000:channel_layouts=stereo[a{index}]"
+                )
+
+    count = len(pieces)
+    if count == 1:
+        parts.append("[v0]null[vcat]")
+        if with_audio:
+            parts.append("[a0]anull[acat]")
+    else:
+        video_inputs = "".join(f"[v{index}]" for index in range(count))
+        parts.append(f"{video_inputs}concat=n={count}:v=1:a=0[vcat]")
+        if with_audio:
+            audio_inputs = "".join(f"[a{index}]" for index in range(count))
+            parts.append(f"{audio_inputs}concat=n={count}:v=0:a=1[acat]")
+
+    current = "vcat"
+    if vignette:
+        parts.append(f"[{current}]vignette=PI/6[v_vig]")
+        current = "v_vig"
+    if subtitles:
+        parts.append(f"[{current}]{_subtitle_filter(subtitles)}[v_sub]")
+        current = "v_sub"
+    if has_logo:
+        logo_stream = count  # premier index d'entrée après les morceaux
+        parts.append(f"[{logo_stream}:v]scale={logo_size}:-1:flags=lanczos[logo_s]")
+        parts.append(f"[{current}][logo_s]overlay=40:40[v]")
+    else:
+        parts.append(f"[{current}]null[v]")
+
+    if with_audio:
+        audio_filter = build_audio_filter(normalize=audio_normalize)
+        if audio_filter:
+            parts.append(f"[acat]{audio_filter}[a]")
+        else:
+            parts.append("[acat]anull[a]")
+
+    command += ["-filter_complex", ";".join(parts), "-map", "[v]"]
+    if with_audio:
+        command += ["-map", "[a]"]
+
+    if encoder == "libx265":
+        video_args = ["-c:v", "libx265", "-preset", preset, "-crf", str(crf), "-tag:v", "hvc1"]
+    elif encoder == "libvpx-vp9":
+        video_args = ["-c:v", "libvpx-vp9", "-crf", str(crf), "-b:v", "0", "-row-mt", "1"]
+    else:
+        video_args = ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
+    video_args += ["-maxrate", str(max_rate), "-bufsize", str(_double_rate(max_rate))]
+
+    command += video_args + [
+        "-profile:v", "high",
+        "-level", "4.1",
+        "-pix_fmt", "yuv420p",
+        "-r", str(fps),
+    ]
+    if with_audio:
+        command += [
+            "-c:a", "aac",
+            "-b:a", audio_bitrate,
+            "-ar", "48000",
+        ]
+    command += ["-movflags", "+faststart", str(output)]
     return command
 
 
@@ -683,8 +1003,15 @@ def render_clip(
     encoder: str | None = None,
     preset: str | None = None,
     audio_bitrate: str | None = None,
+    edit_plan: EditPlan | None = None,
+    edit_seek: str | None = None,
 ) -> Path:
-    """Rend un extrait et renvoie le chemin du fichier produit."""
+    """Rend un extrait et renvoie le chemin du fichier produit.
+
+    Si ``edit_plan`` est fourni et diffère d'une simple coupe (plusieurs plans
+    ou silences resserrés), le rendu passe par ``build_edit_command``. Sinon le
+    chemin historique ``build_cut_command`` est conservé à l'identique.
+    """
     ffmpeg = resolve_ffmpeg(settings.ffmpeg_binary)
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -697,6 +1024,7 @@ def render_clip(
     face_margin = 140
     face_layout = "split"
     face_top_ratio = 0.67
+    face_border = 0
     content_fit = "cover"
     contrast = None
     saturation = None
@@ -710,10 +1038,60 @@ def render_clip(
         face_margin = getattr(style, "facecam_margin", 140)
         face_layout = getattr(style, "facecam_layout", "split")
         face_top_ratio = getattr(style, "facecam_top_ratio", 0.67)
+        face_border = int(getattr(style, "facecam_border", 0) or 0)
         content_fit = getattr(style, "content_fit", "cover")
         contrast = getattr(style, "contrast", None)
         saturation = getattr(style, "saturation", None)
         vignette = bool(getattr(style, "vignette", False))
+
+    if edit_plan is not None and edit_plan.needs_edit:
+        with_audio = True
+        try:
+            with_audio = probe(video).has_audio
+        except Exception:  # noqa: BLE001 - sonde optionnelle
+            with_audio = True
+        if edit_seek is None:
+            # Les fragments navigateur (.webm) n'ont pas de table de cues fiable.
+            edit_seek = "filter" if Path(video).suffix.lower() in {".webm", ".mkv"} else "input"
+        command = build_edit_command(
+            ffmpeg,
+            video,
+            output,
+            plan=edit_plan,
+            clip_start=max(0.0, start),
+            width=settings.width,
+            height=settings.height,
+            aspect=settings.aspect_ratio,
+            subtitles=subtitles,
+            crop=crop,
+            fps=getattr(settings, "fps", 30),
+            face_box=face_box,
+            face_size=face_size,
+            face_position=face_position,
+            face_shape=face_shape,
+            face_margin=face_margin,
+            face_layout=face_layout,
+            face_top_ratio=face_top_ratio,
+            face_border=face_border,
+            content_fit=content_fit,
+            logo=settings.logo,
+            logo_size=settings.logo_size,
+            sharpen=getattr(settings, "sharpen", 0.6),
+            enhance=getattr(settings, "enhance", True),
+            contrast=contrast,
+            saturation=saturation,
+            vignette=vignette,
+            audio_normalize=getattr(settings, "audio_normalize", True),
+            crf=getattr(settings, "crf", 18),
+            encoder=encoder or getattr(settings, "encoder", "libx264"),
+            preset=preset or getattr(settings, "preset", "medium"),
+            audio_bitrate=audio_bitrate or getattr(settings, "audio_bitrate", "192k"),
+            max_rate="8M",
+            with_audio=with_audio,
+            seek=str(edit_seek),
+        )
+        run(command)
+        return output
 
     command = build_cut_command(
         ffmpeg,
@@ -735,6 +1113,7 @@ def render_clip(
         face_margin=face_margin,
         face_layout=face_layout,
         face_top_ratio=face_top_ratio,
+        face_border=face_border,
         content_fit=content_fit,
         logo=settings.logo,
         logo_size=settings.logo_size,

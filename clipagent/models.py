@@ -59,13 +59,14 @@ class Clip:
     hook: str = ""
     path: str | None = None
     thumbnail: str | None = None
+    edit: dict[str, Any] | None = None
 
     @property
     def duration(self) -> float:
         return max(0.0, self.end - self.start)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "index": self.index,
             "start": round(self.start, 2),
             "end": round(self.end, 2),
@@ -78,3 +79,6 @@ class Clip:
             "path": self.path,
             "thumbnail": self.thumbnail,
         }
+        if self.edit:
+            data["edit"] = self.edit
+        return data

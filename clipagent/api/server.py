@@ -160,6 +160,8 @@ def create_app(output_root: str | Path = "output") -> FastAPI:
             logo=payload.logo,
             subtitles=payload.subtitles,
             facecam=payload.facecam,
+            camera_mode=payload.camera_mode,
+            tighten_silences=payload.tighten_silences,
         )
         problems = validate_request(request)
         if problems:
@@ -290,6 +292,11 @@ def create_app(output_root: str | Path = "output") -> FastAPI:
                 "fps": settings.fps,
                 "sharpen": settings.sharpen,
                 "enhance": settings.enhance,
+            },
+            "editing": {
+                "camera_modes": ["static", "auto", "dynamic", "off", "facecam"],
+                "camera_mode": settings.camera_mode,
+                "tighten_silences": settings.tighten_silences,
             },
         }
 

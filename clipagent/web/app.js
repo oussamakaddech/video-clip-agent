@@ -174,6 +174,8 @@
       instruction: $("input-instruction").value,
       subtitles: $("input-subs").checked,
       facecam: $("input-facecam").checked ? true : null,
+      camera_mode: $("input-camera").value || null,
+      tighten_silences: $("input-tighten").value === "" ? null : $("input-tighten").value === "1",
       render: $("input-render").checked,
       ...advancedPayload(),
     };

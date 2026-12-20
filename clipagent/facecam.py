@@ -9,9 +9,11 @@ Si aucun visage n'est trouvé, le clip est rendu normalement (sans face cam).
 
 from __future__ import annotations
 
+import statistics
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
 
 MODEL_PATH = Path(__file__).resolve().parent / "data" / "face_detection_yunet_2023mar.onnx"
 
@@ -180,6 +182,77 @@ def detect_face_in_image(path: str | Path) -> FaceBox | None:
     return max(boxes, key=lambda b: b.width * b.height)
 
 
+def aggregate_face_boxes(entries: Sequence[FaceBox]) -> FaceBox:
+    """Boîte médiane d'une série de détections (suivi stable du visage).
+
+    Les échantillons peuvent venir de résolutions différentes (flux HLS
+    adaptatif) : chaque boîte est ramenée aux dimensions de la plus grande
+    image, puis on prend la médiane de x, y, largeur et hauteur. Un visage qui
+    bouge ou une détection aberrante sur une image ne fait plus dériver le crop.
+    """
+    if not entries:
+        raise ValueError("Aucune détection de visage à agréger.")
+    target = max(
+        entries,
+        key=lambda b: (b.frame_width * b.frame_height, b.frame_width, b.width, b.height),
+    )
+    tw = target.frame_width or max((b.x + b.width for b in entries), default=target.width)
+    th = target.frame_height or max((b.y + b.height for b in entries), default=target.height)
+    xs: list[float] = []
+    ys: list[float] = []
+    ws: list[float] = []
+    hs: list[float] = []
+    scores: list[float] = []
+    for box in entries:
+        fw = box.frame_width or tw
+        fh = box.frame_height or th
+        sx = tw / fw if fw else 1.0
+        sy = th / fh if fh else 1.0
+        xs.append(box.x * sx)
+        ys.append(box.y * sy)
+        ws.append(box.width * sx)
+        hs.append(box.height * sy)
+        scores.append(float(box.score))
+    width = max(8, int(round(statistics.median(ws))))
+    height = max(8, int(round(statistics.median(hs))))
+    combined = FaceBox(
+        x=int(round(statistics.median(xs))),
+        y=int(round(statistics.median(ys))),
+        width=width,
+        height=height,
+        score=float(statistics.median(scores)),
+        frame_width=tw,
+        frame_height=th,
+    )
+    return combined.clamped(tw, th) if tw > 0 and th > 0 else combined
+
+
+def webcam_corner(face: FaceBox) -> str | None:
+    """Coin de l'image où se trouve le visage (``bottom-right``, etc.).
+
+    Sert à guider la recherche du panneau webcam : un visage au centre ou
+    dans une bande médiane n'est pas une incrustation de coin.
+    """
+    fw, fh = face.frame_width, face.frame_height
+    if fw <= 0 or fh <= 0:
+        return None
+    cx = face.x + face.width / 2.0
+    cy = face.y + face.height / 2.0
+    if cx > fw * 0.58:
+        side = "right"
+    elif cx < fw * 0.42:
+        side = "left"
+    else:
+        return None
+    if cy > fh * 0.50:
+        vertical = "bottom"
+    elif cy < fh * 0.42:
+        vertical = "top"
+    else:
+        return None
+    return f"{vertical}-{side}"
+
+
 def _region_motion(current, previous, box: FaceBox) -> float:
     """Variation moyenne des pixels dans la boîte entre deux images."""
     import numpy as np
@@ -271,8 +344,9 @@ def detect_face_in_video(
         return presence * (1.0 + motion * 6.0)
 
     best_entries = max(detections.values(), key=group_score)
-    # Préférer l'échantillon de plus grande résolution (le plus net pour le crop).
-    return max((box for box, _motion in best_entries), key=lambda b: b.frame_width * b.width)
+    # Médiane des détections du groupe : un crop stable même si le streamer
+    # bouge entre deux échantillons ou si une détection est aberrante.
+    return aggregate_face_boxes([box for box, _motion in best_entries])
 
 
 def detect_webcam_panel(
@@ -280,6 +354,7 @@ def detect_webcam_panel(
     face: FaceBox,
     *,
     samples: int = 6,
+    start: float = 0.0,
     duration: float | None = None,
 ) -> FaceBox | None:
     """Détecte le rectangle d'incrustation de la webcam autour d'un visage.
@@ -294,18 +369,16 @@ def detect_webcam_panel(
     video = Path(video)
     if not video.exists() or face.frame_width <= 0 or face.frame_height <= 0:
         return None
-    cx = face.x + face.width / 2
-    cy = face.y + face.height / 2
-    fw, fh = face.frame_width, face.frame_height
-    # Heuristique centrée sur les webcams en coin bas-droite / bas-gauche.
-    in_bottom = cy > fh * 0.50
-    in_right = cx > fw * 0.58
-    in_left = cx < fw * 0.42
-    if not (in_bottom and (in_right or in_left)):
+    corner = webcam_corner(face)
+    if corner is None:
         return None
+    vertical, side = corner.split("-", 1)
+    in_bottom = vertical == "bottom"
+    in_right = side == "right"
+    fw, fh = face.frame_width, face.frame_height
 
     total = duration or _probe_duration(video) or 30.0
-    times = [(i + 0.5) * (total / max(1, samples)) for i in range(samples)]
+    times = [start + (i + 0.5) * (total / max(1, samples)) for i in range(samples)]
     tmp_dir = video.parent / "_panel_frames"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     acc_gray = None
@@ -334,25 +407,53 @@ def detect_webcam_panel(
         return None
     mean_img = acc_gray / count
 
-    # Recherche de la bordure horizontale au-dessus du visage.
+    # Recherche de la bordure horizontale entre la webcam et le contenu.
     x_slice_start = int(fw * 0.65) if in_right else 0
     x_slice_end = fw if in_right else int(fw * 0.35)
-    y_min, y_max = int(fh * 0.40), max(int(fh * 0.40) + 2, face.y)
-    h_prof = np.abs(
-        mean_img[y_min:y_max, x_slice_start:x_slice_end]
-        - mean_img[y_min - 1 : y_max - 1, x_slice_start:x_slice_end]
-    ).mean(axis=1)
-    best_y_idx = int(np.argmax(h_prof))
-    if float(h_prof[best_y_idx]) < 14.0:
+    if in_bottom:
+        # Webcam en bas : bordure au-dessus du visage.
+        y_min = int(fh * 0.40)
+        y_max = min(fh, max(y_min + 2, face.y))
+        if y_max <= y_min:
+            return None
+        h_prof = np.abs(
+            mean_img[y_min:y_max, x_slice_start:x_slice_end]
+            - mean_img[y_min - 1 : y_max - 1, x_slice_start:x_slice_end]
+        ).mean(axis=1)
+        best_y_idx = int(np.argmax(h_prof))
+        if float(h_prof[best_y_idx]) < 14.0:
+            return None
+        panel_y = y_min + best_y_idx + 2
+        panel_h = fh - panel_y
+    else:
+        # Webcam en haut : bordure sous le visage.
+        y_min = min(fh - 2, max(0, face.y + face.height))
+        y_max = min(fh - 1, max(y_min + 2, int(fh * 0.62)))
+        if y_max <= y_min:
+            return None
+        h_prof = np.abs(
+            mean_img[y_min:y_max, x_slice_start:x_slice_end]
+            - mean_img[y_min + 1 : y_max + 1, x_slice_start:x_slice_end]
+        ).mean(axis=1)
+        best_y_idx = int(np.argmax(h_prof))
+        if float(h_prof[best_y_idx]) < 14.0:
+            return None
+        panel_y = 0
+        panel_h = y_min + best_y_idx + 1
+
+    row_start, row_end = (panel_y, fh) if in_bottom else (0, panel_h)
+    if row_end - row_start < 1:
         return None
-    panel_y = y_min + best_y_idx + 2
 
     # Recherche de la bordure verticale (la plus proche du visage parmi les bords francs).
     if in_right:
-        x_min = max(int(fw * 0.50), face.x - int(face.width * 2.2))
-        x_max = max(x_min + 2, face.x)
+        x_min = max(1, int(fw * 0.50), face.x - int(face.width * 2.2))
+        x_max = min(fw, max(x_min + 2, face.x))
+        if x_max <= x_min:
+            return None
         v_prof = np.abs(
-            mean_img[panel_y:fh, x_min:x_max] - mean_img[panel_y:fh, x_min - 1 : x_max - 1]
+            mean_img[row_start:row_end, x_min:x_max]
+            - mean_img[row_start:row_end, x_min - 1 : x_max - 1]
         ).mean(axis=0)
         peak = float(v_prof.max())
         if peak < 14.0:
@@ -368,7 +469,8 @@ def detect_webcam_panel(
         if x_max <= x_min:
             return None
         v_prof = np.abs(
-            mean_img[panel_y:fh, x_min:x_max] - mean_img[panel_y:fh, x_min - 1 : x_max - 1]
+            mean_img[row_start:row_end, x_min:x_max]
+            - mean_img[row_start:row_end, x_min - 1 : x_max - 1]
         ).mean(axis=0)
         peak = float(v_prof.max())
         if peak < 14.0:
@@ -378,7 +480,6 @@ def detect_webcam_panel(
         panel_x = 0
         panel_w = x_min + best_x_idx - 2
 
-    panel_h = fh - panel_y
     if panel_w < face.width or panel_h < face.height:
         return None
     return FaceBox(

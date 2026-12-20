@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/oussamakaddech/video-clip-agent?color=ff2e88&label=release)](https://github.com/oussamakaddech/video-clip-agent/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-326%20passing-brightgreen.svg)](#tests)
+[![Tests](https://img.shields.io/badge/tests-374%20passing-brightgreen.svg)](#tests)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 **Agent IA de clipping vidéo** : transformez une **VOD longue** (Kick, YouTube,
@@ -261,9 +261,15 @@ Options principales :
 | `--instruction` | — | consigne libre (« cible les passages techniques »…) |
 | `--profile` | `default` | préréglage : `livestream` (12 extraits), `podcast`, `short` |
 | `--selection` | `auto` | `auto`, `llm`, `narrative`, `heuristic` |
-| `--style` | `default` | style visuel (`tiktok`, `hype`, `streamer`, `arabic`…) |
+| `--style` | `default` | style visuel (`tiktok`, `gaming`, `punch`, `streamer`, `arabic`…) |
+| `--camera-mode` | celui du style | `static`, `auto`, `dynamic`, `off`, `facecam` (voir « Montage dynamique ») |
+| `--tighten-silences` / `--no-tighten-silences` | celui du style | coupe les blancs trop longs (jump cuts) |
 | `--no-subtitles` | off | désactive l'incrustation des sous-titres |
 | `--ffmpeg` | auto | chemin explicite de ffmpeg |
+
+> Les mêmes options existent en variables d'environnement
+> (`CLIPAGENT_CAMERA_MODE`, `CLIPAGENT_TIGHTEN_SILENCES`), dans l'API
+> (`camera_mode`, `tighten_silences`) et dans les réglages de l'interface web.
 
 ### Profils
 
@@ -337,16 +343,55 @@ clipagent render --plan output\clips_plan.json --video .\ma-video.mp4 --transcri
 | Style | Hook | Zoom | Sous-titres | Usage |
 |---|---|---|---|---|
 | `default` | oui | non | blancs, 48 px | usage général |
-| `tiktok` | oui, en haut | 1,08 | gras, 60 px | format short |
-| `hype` | oui, centré, jaune | 1,12 | capitales | moments forts |
+| `tiktok` | oui, en haut, mot d'accent | 1,08 | karaoké, 62 px | format short |
+| `gaming` | oui, en haut, mot d'accent | 1,09 + punch-ins | karaoké vert néon, 62 px | stream / jeu, face cam dynamique |
+| `punch` | oui, en haut, mot d'accent | 1,06 + punch-ins | karaoké rouge, 64 px | montage serré **sans** face cam |
+| `hormozi` | oui, pop jaune | 1,08 | 2-3 mots capitales, 76 px | style viral |
+| `neon` | oui, rose électrique | 1,08 | karaoké rose, 70 px | cyber / phonk |
+| `hype` | oui, centré, jaune | 1,12 | capitales, 60 px | moments forts |
+| `streamer_pro` | oui, cyan | non | karaoké, 58 px | layout caméra 56 / 44 + liseré |
+| `reels` | oui, en haut | 1,05 | pop, 56 px | Reels / Shorts |
+| `glass` | oui, boîte sombre | 1,04 | pilule claire, 54 px | fonds clairs / chargés |
+| `story` | oui, ambre | 1,04 | crème, 58 px | narration ciné |
 | `podcast` | non | 1,03 | discrets, 46 px | extrait sobre |
 | `clean` | non | non | fins, 42 px | minimal |
-| `reels` | oui, en haut | 1,05 | gras, 54 px | Reels / Shorts |
 | `arabic` | oui, en haut | non | gras, RTL, 54 px | contenu arabe |
 
 Chaque style contrôle : le recadrage, le zoom progressif, la police, la taille,
 la couleur, le contour, la position et le fond des sous-titres **et** de
-l'accroche. Tout est défini dans `clipagent/styles.py`.
+l'accroche, mais aussi le **mode caméra**, le **resserrement des silences**,
+l'**accent du hook** et la **bordure de la face cam**. Tout est défini dans
+`clipagent/styles.py`.
+
+### Montage dynamique : silences, caméra, punch-in
+
+Un extrait n'est plus un plan unique : `clipagent/editing.py` (logique pure,
+testée) construit un **plan de montage** à partir de la transcription :
+
+- **Silences resserrés** (`tighten_silences`) : les blancs de plus de ~0,85 s
+  sont réduits à ~0,3 s, tête et queue comprises. La parole n'est jamais
+  coupée ; les sous-titres sont recalés sur le temps de sortie.
+- **Caméra dynamique** (`camera_mode`) :
+  - `static` : un seul cadrage, celui du style (chemin historique, rendu
+    identique octet pour octet) ;
+  - `auto` : ouvre sur la caméra du streamer pendant l'accroche, puis alterne
+    contenu plein cadre, punch-in et retours caméra, coupes calées sur les
+    débuts de phrase ;
+  - `dynamic` : même logique avec un rythme plus serré (~4 s par plan) ;
+  - `off` : aucun plan caméra, même si le style l'autorise ;
+  - `facecam` : garde le layout caméra du style du début à la fin.
+- **Quatre cadrages** par plan : `full` (plein cadre, zoom punch-in
+  optionnel avec point de focus), `cam-bottom` (contenu en haut, caméra en bas),
+  `pip` (caméra en cercle/rectangle avec liseré) et `split` (2/3 – 1/3).
+- **Sous-titres repositionnés par plan** : marge basse adaptée au cadrage actif
+  (bande caméra, PiP coin, plein cadre) via `\an2\pos(...)`.
+
+Exemple :
+
+```powershell
+clipagent browse --url https://kick.com/... --style gaming --camera-mode dynamic --tighten-silences
+clipagent run --video v.mp4 --transcript v.srt --style punch --no-tighten-silences
+```
 
 **Hook TikTok** : l'agent rédige une **accroche de 4 à 9 mots**, affichée
 pendant les 3 premières secondes en gros en haut de l'image (`--no-hook` pour
@@ -376,13 +421,27 @@ source, la région caméra est isolée puis redimensionnée sur la bande basse.
 
 - style `streamer` : exactement ce layout (56 / 44) ;
 - style `tiktok` : même layout + accroche plus affirmée ;
+- style `gaming` : même layout + liseré caméra, changements de caméra et punch-ins ;
+- style `streamer_pro` : 56 / 44 + liseré de 4 px et karaoké cyan ;
 - styles `podcast` / `clean` : pas de face cam ;
 - `--no-subtitles` : rend la vidéo **sans** sous-titres ;
 - `--logo logo.png` : badge image posé en haut à gauche.
 
+Le visage est échantillonné **dans l'extrait** (pas au début de la vidéo), les
+détections sont agrégées par **médiane** (un faux positif ou une résolution
+adaptative ne fait plus dériver le cadrage), et le panneau webcam est cherché
+dans les **quatre coins** (dont le coin haut, pour les streamers qui y placent
+leur caméra).
+
 Un stream contient souvent d'autres visages (illustrations d'un site, photos).
 Le projet retient la face **la plus persistante ET la plus mobile** : une vraie
 webcam bouge entre deux images, une illustration reste figée.
+
+**Accroche** : en plus du scoring heuristique (question, chiffre, mot fort),
+`hook_from_transcript` retire les formules d'ouverture creuses (« bonjour à
+tous… »). Les styles avec `hook_emphasis` colorisent le **mot le plus fort** de
+l'accroche (chiffre, mot-clé, sinon le dernier mot fort) — uniquement à partir
+de 3 mots, pour ne pas dénaturer une accroche courte.
 
 ### Utiliser une autre IA (NVIDIA, Ollama, vLLM…)
 
@@ -652,7 +711,7 @@ Détails : `.agents/skills/youtube-senior-manager/SKILL.md`.
 ## Tests et CI
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest      # 326 tests
+.\.venv\Scripts\python.exe -m pytest      # 374 tests
 ```
 
 La suite couvre le parsing SRT/VTT, la validation des clips, le découpage
@@ -691,11 +750,12 @@ clipagent/
 ├── model_picker.py    # sélection automatique du modèle (sonde + classement)
 ├── browser.py         # pilotage Chromium (storyboard, capture, retries)
 ├── browser_pipeline.py# orchestration du mode navigateur
-├── ffmpeg.py          # commandes de rendu (coupe, face cam, ASS, netteté)
-├── facecam.py         # détection du visage (OpenCV YuNet, mobilité)
-├── subtitles.py       # génération ASS (2 styles, 2 référentiels de temps)
-├── hooks.py           # accroche TikTok (nettoyage, découpage)
-├── styles.py          # styles visuels (tiktok, streamer, arabic…)
+├── editing.py         # plan de montage pur (silences, caméras, punch-ins, sous-titres)
+├── ffmpeg.py          # commandes de rendu (coupe, montage multi-plans, face cam, ASS)
+├── facecam.py         # détection du visage (OpenCV YuNet, médiane, panneau webcam)
+├── subtitles.py       # génération ASS (2 styles, 2 référentiels, recalage montage)
+├── hooks.py           # accroche TikTok (nettoyage, scoring, mot d'accent)
+├── styles.py          # styles visuels (tiktok, gaming, punch, streamer, arabic…)
 ├── pipeline.py        # orchestration + rapport
 ├── api/               # FastAPI (jobs, SSE, téléchargements)
 ├── web/               # interface web (HTML/CSS/JS vanilla)
@@ -703,7 +763,7 @@ clipagent/
 
 scripts/               # GTA 6, shorts scriptés, paroles, hype, histoire, YouTube
 docs/                  # analyses, guides, styles, sources
-tests/                 # 326 tests pytest (sans réseau)
+tests/                 # 374 tests pytest (sans réseau)
 integrations/          # copies datées MIT : clipsai, gtavi-claudecode
 examples/              # transcriptions SRT d'exemple
 ```

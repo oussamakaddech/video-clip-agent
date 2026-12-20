@@ -22,10 +22,11 @@ from pathlib import Path
 from .browser import BrowserAnalyzer, BrowserError
 from .chat import build_chat_context, extract_chat
 from .config import Settings
+from .editing import normalize_camera_mode
 from .ffmpeg import FFmpegError, concat_clips, render_clip
 from .hooks import resolve_hook
 from .models import Clip, ClipProposal, Segment
-from .pipeline import Plan, write_clip_ass
+from .pipeline import Plan, build_clip_edit_plan, write_clip_ass
 from .selection import validate_proposals
 from .styles import ClipStyle, get_style
 from .transcript import Transcript
@@ -315,12 +316,14 @@ def analyze_in_browser(
 
             style_used = style
             face_box = None
-            if style_used.facecam_enabled:
+            camera_mode = normalize_camera_mode(getattr(settings, "camera_mode", None), style_used)
+            if style_used.facecam_enabled and camera_mode != "off":
                 face_box = _detect_face(
                     fragment,
-                    clip.duration + 2 * opts.padding,
+                    clip.duration,
                     style_used,
                     samples=getattr(settings, "facecam_samples", 8),
+                    start=offset,
                 )
                 if face_box is not None:
                     known_face = face_box
@@ -328,6 +331,23 @@ def analyze_in_browser(
                     face_box = _rescale_face_box(known_face, fragment)
                 if face_box is None:
                     plan.warnings.append(f"Visage non détecté pour l'extrait #{clip.index} : rendu sans face cam.")
+            edit_plan = build_clip_edit_plan(
+                clip,
+                clip_transcript,
+                style_used,
+                settings,
+                origin=offset,
+                has_facecam=face_box is not None,
+            )
+            use_edit = edit_plan.needs_edit
+            render_face = face_box
+            if not use_edit:
+                layout = edit_plan.shots[0].layout if edit_plan.shots else "full"
+                if layout == "full":
+                    render_face = None
+            if use_edit:
+                clip.edit = edit_plan.to_dict()
+
             hook_text = ""
             if style_used.hook_enabled:
                 hook_text = resolve_hook(
@@ -347,6 +367,7 @@ def analyze_in_browser(
                 absolute=False,
                 hook_text=hook_text,
                 offset=offset,
+                edit_plan=edit_plan if use_edit else None,
             )
 
             out_path = out_dir / f"clip_{clip.index:02d}_{_safe(clip.title)}.mp4"
@@ -359,7 +380,8 @@ def analyze_in_browser(
                     settings=settings,
                     subtitles=ass_path,
                     style=style_used,
-                    face_box=face_box,
+                    face_box=render_face,
+                    edit_plan=edit_plan if use_edit else None,
                 )
             except FFmpegError as exc:
                 plan.warnings.append(f"Rendu de l'extrait #{clip.index} impossible : {exc}")
@@ -392,7 +414,7 @@ def _load_candidate_spans(fragments: Path) -> list[dict]:
     return []
 
 
-def _detect_face(fragment: Path, duration: float, style=None, *, samples: int = 8):
+def _detect_face(fragment: Path, duration: float, style=None, *, samples: int = 8, start: float = 0.0):
     """Cherche le visage du streamer dans le fragment.
 
     Selon le style, on renvoie soit la boîte du visage (rendu en cercle), soit
@@ -402,13 +424,24 @@ def _detect_face(fragment: Path, duration: float, style=None, *, samples: int = 
     try:
         from .facecam import detect_face_in_video, detect_webcam_panel
 
-        box = detect_face_in_video(fragment, samples=samples, duration=max(10.0, duration))
+        box = detect_face_in_video(
+            fragment,
+            samples=samples,
+            start=max(0.0, start),
+            duration=max(10.0, duration),
+        )
         if box is None:
             return None
         if style is not None and getattr(style, "facecam_layout", "") == "cam-bottom":
             band_ratio = max(0.2, 1.0 - getattr(style, "facecam_top_ratio", 0.67))
             cam_aspect = min(1.35, 1080.0 / (1920.0 * band_ratio))
-            panel = detect_webcam_panel(fragment, box, samples=min(6, samples), duration=max(10.0, duration))
+            panel = detect_webcam_panel(
+                fragment,
+                box,
+                samples=min(6, samples),
+                start=max(0.0, start),
+                duration=max(10.0, duration),
+            )
             region = box.camera_region(
                 getattr(style, "facecam_region", 1.2), aspect=cam_aspect, panel=panel
             )
@@ -576,9 +609,10 @@ def _render_from_fragment(
 
     face_box = None
     detected_face = known_face
-    if style.facecam_enabled:
+    camera_mode = normalize_camera_mode(getattr(settings, "camera_mode", None), style)
+    if style.facecam_enabled and camera_mode != "off":
         samples = getattr(settings, "facecam_samples", 8)
-        face_box = _detect_face(fragment, clip.duration, style, samples=samples)
+        face_box = _detect_face(fragment, clip.duration, style, samples=samples, start=offset)
         if face_box is not None:
             detected_face = face_box
         else:
@@ -587,6 +621,23 @@ def _render_from_fragment(
             )
         if face_box is None:
             plan.warnings.append(f"Visage non détecté pour l'extrait #{clip.index} : rendu sans face cam.")
+
+    edit_plan = build_clip_edit_plan(
+        clip,
+        clip_transcript,
+        style,
+        settings,
+        origin=offset,
+        has_facecam=face_box is not None,
+    )
+    use_edit = edit_plan.needs_edit
+    render_face = face_box
+    if not use_edit:
+        layout = edit_plan.shots[0].layout if edit_plan.shots else "full"
+        if layout == "full":
+            render_face = None
+    if use_edit:
+        clip.edit = edit_plan.to_dict()
 
     hook_text = ""
     if style.hook_enabled:
@@ -607,6 +658,7 @@ def _render_from_fragment(
         absolute=False,
         hook_text=hook_text,
         offset=offset,
+        edit_plan=edit_plan if use_edit else None,
     )
 
     out_path = out_dir / f"clip_{clip.index:02d}_{_safe(clip.title)}.mp4"
@@ -619,7 +671,8 @@ def _render_from_fragment(
             settings=settings,
             subtitles=ass_path,
             style=style,
-            face_box=face_box,
+            face_box=render_face,
+            edit_plan=edit_plan if use_edit else None,
         )
     except FFmpegError as exc:
         plan.warnings.append(f"Rendu de l'extrait #{clip.index} impossible : {exc}")

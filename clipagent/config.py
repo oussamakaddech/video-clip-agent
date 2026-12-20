@@ -92,6 +92,10 @@ class Settings:
     hook_enabled: bool = True
     hook_duration: float = 3.0
 
+    # --- Montage / caméra (None = valeur du style) -------------------------
+    camera_mode: str | None = None      # static | auto | dynamic | off | facecam
+    tighten_silences: bool | None = None  # coupe les blancs trop longs (jump cuts)
+
     # --- Traitement IA -----------------------------------------------------
     provider: str = ""            # openai | nvidia | ollama | (vide = auto)
     provider_base_url: str | None = None
@@ -174,6 +178,8 @@ class Settings:
             "enhance": _env_bool("CLIPAGENT_ENHANCE"),
             "hook_enabled": _env_bool("CLIPAGENT_HOOK"),
             "hook_duration": _env_float("CLIPAGENT_HOOK_DURATION"),
+            "camera_mode": os.getenv("CLIPAGENT_CAMERA_MODE"),
+            "tighten_silences": _env_bool("CLIPAGENT_TIGHTEN_SILENCES"),
         }
         for key, value in env_map.items():
             if value is not None:

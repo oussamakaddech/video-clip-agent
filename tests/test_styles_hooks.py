@@ -166,3 +166,77 @@ def test_is_rtl_language():
     assert is_rtl_language("AR-EG") is True
     assert is_rtl_language("fr") is False
     assert is_rtl_language(None) is False
+
+
+# --- Montage, caméra et emphases ------------------------------------------
+def test_gaming_and_punch_styles_configuration():
+    names = style_names()
+    assert "gaming" in names and "punch" in names
+
+    gaming = STYLES["gaming"]
+    assert gaming.camera_mode == "auto"
+    assert gaming.tighten_silences is True
+    assert gaming.facecam_enabled is True
+    assert gaming.facecam_layout == "cam-bottom"
+    assert gaming.facecam_border > 0
+    assert gaming.hook_emphasis is True
+    assert gaming.hook_accent_color == "#7CFF00"
+    assert gaming.caption_mode == "karaoke"
+
+    punch = STYLES["punch"]
+    assert punch.camera_mode == "auto"
+    assert punch.tighten_silences is True
+    assert punch.facecam_enabled is False
+    assert punch.hook_emphasis is True
+    assert punch.hook_accent_color == "#FF3B30"
+
+
+def test_legacy_default_style_stays_static_without_tightening():
+    default = STYLES["default"]
+    assert default.camera_mode == "static"
+    assert default.tighten_silences is False
+    assert default.hook_emphasis is False
+    assert STYLES["clean"].camera_mode == "static"
+
+
+def test_modern_styles_declare_dynamic_camera_or_emphasis():
+    assert STYLES["tiktok"].camera_mode == "auto"
+    assert STYLES["hormozi"].tighten_silences is True
+    assert STYLES["hype"].camera_mode == "auto"
+    assert STYLES["story"].hook_emphasis is True
+    assert STYLES["arabic"].hook_emphasis is False
+
+
+def test_hook_emphasis_prefers_strong_word_and_late_tie():
+    from clipagent.hooks import strongest_word_index
+
+    lines = ["POURQUOI PERSONNE", "N'EN PARLE"]
+    # POURQUOI et PERSONNE (mots forts) à égalité : le plus tardif gagne
+    assert strongest_word_index(lines) == (0, 1)
+
+    # un mot fort l'emporte sur les mots ordinaires
+    assert strongest_word_index(["ON A DOUBLÉ", "EN UN MOIS"]) == (0, 2)
+    # un chiffre l'emporte sur un mot ordinaire
+    lines2 = ["UN SEUL", "100 MILLIONS"]
+    digit = strongest_word_index(lines2)
+    assert digit is not None
+    assert lines2[digit[0]].split()[digit[1]] == "100"
+    assert strongest_word_index([]) is None
+
+
+def test_hook_fallback_prefers_question_or_strong_sentence():
+    segments = [
+        Segment(index=1, start=0.0, end=3.0, text="Alors voilà ce qui s'est passé."),
+        Segment(index=2, start=3.0, end=7.0, text="Pourquoi personne n'en parle jamais ?"),
+        Segment(index=3, start=7.0, end=10.0, text="C'est vraiment incroyable."),
+    ]
+    hook = hook_from_transcript(segments, 0.0, 10.0, max_chars=52)
+    assert hook.startswith("POURQUOI")
+    assert "PERSONNE" in hook
+
+
+def test_hook_fallback_strips_filler_opening():
+    segments = [Segment(index=1, start=0.0, end=4.0, text="Bonjour à tous, le secret est simple.")]
+    hook = hook_from_transcript(segments, 0.0, 4.0, max_chars=52)
+    assert not hook.startswith("BONJOUR")
+    assert "SECRET" in hook

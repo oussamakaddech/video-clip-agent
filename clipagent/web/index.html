@@ -109,6 +109,28 @@
             <textarea id="input-instruction" rows="2" placeholder="ex. cible les moments où il parle de son produit"></textarea>
           </label>
 
+          <div class="grid2">
+            <label class="field">
+              <span>Caméra / montage</span>
+              <select id="input-camera">
+                <option value="">Style (auto)</option>
+                <option value="auto">Auto (plans + caméra)</option>
+                <option value="dynamic">Dynamique (coupes rapides)</option>
+                <option value="static">Statique (cadrage du style)</option>
+                <option value="facecam">Face cam plein cadre</option>
+                <option value="off">Sans face cam</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Silences</span>
+              <select id="input-tighten">
+                <option value="">Style (auto)</option>
+                <option value="1">Resserrer (jump cuts)</option>
+                <option value="0">Ne pas toucher</option>
+              </select>
+            </label>
+          </div>
+
           <div class="row">
             <label class="check"><input type="checkbox" id="input-subs" checked /> Sous-titres</label>
             <label class="check"><input type="checkbox" id="input-facecam" /> Face cam</label>

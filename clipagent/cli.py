@@ -37,6 +37,28 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--language", help="Langue du contenu (fr, ar, en…) : pilote le prompt et le style")
         p.add_argument("--no-hook", action="store_true", help="Ne pas incruster l'accroche TikTok")
         p.add_argument("--hook-duration", type=float, help="Durée de l'accroche en secondes (défaut: 3)")
+        p.add_argument(
+            "--camera-mode",
+            choices=["static", "auto", "dynamic", "off", "facecam"],
+            help="Montage caméra : auto/dynamic alternent plans et face cam, "
+            "static garde le cadrage du style, off retire la face cam, "
+            "facecam la garde plein cadre",
+        )
+        tighten = p.add_mutually_exclusive_group()
+        tighten.add_argument(
+            "--tighten-silences",
+            dest="tighten_silences",
+            action="store_true",
+            default=None,
+            help="Couper les silences trop longs (jump cuts rythmés)",
+        )
+        tighten.add_argument(
+            "--no-tighten-silences",
+            dest="tighten_silences",
+            action="store_false",
+            default=None,
+            help="Ne pas couper les silences (même si le style le fait par défaut)",
+        )
         p.add_argument("--max-chunks", type=int, help="Nombre maximum de portions de transcript analysées")
         p.add_argument("--model", help="Modèle LLM (défaut: gpt-4o-mini)")
         p.add_argument("--api-key", help="Clé API (défaut: OPENAI_API_KEY)")
@@ -133,6 +155,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_browse.add_argument("--channel", default="msedge", choices=["msedge", "chrome", "chromium", "auto"])
     p_browse.add_argument("--headed", action="store_true", help="Afficher le navigateur (débogage)")
     p_browse.add_argument("--style", choices=sorted(STYLES), help="Style visuel des extraits")
+    p_browse.add_argument(
+        "--camera-mode",
+        choices=["static", "auto", "dynamic", "off", "facecam"],
+        help="Montage caméra (auto/dynamic : changements de plans et face cam)",
+    )
+    tighten = p_browse.add_mutually_exclusive_group()
+    tighten.add_argument("--tighten-silences", dest="tighten_silences", action="store_true", default=None)
+    tighten.add_argument("--no-tighten-silences", dest="tighten_silences", action="store_false", default=None)
     p_browse.add_argument("--instruction", help="Consigne complémentaire pour l'agent")
     p_browse.add_argument(
         "--no-chat",

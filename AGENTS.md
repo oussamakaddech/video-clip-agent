@@ -38,6 +38,14 @@ complète n'est jamais téléchargée.
 6. **Les webm de MediaRecorder** déclarent une résolution d'en-tête parfois
    fausse (284x160 pour des frames 1280x720) : **normaliser la taille avant
    tout `crop`**, sinon ffmpeg refuse.
+7. **Le plan de montage est pur** (`clipagent/editing.py`) : silences coupés
+   (`Timeline`), plans caméra (`Shot`), morceaux rendus (`pieces`) et
+   `needs_edit` sont calculés sans ffmpeg ni réseau, puis testés. Le rendu
+   legacy d'un plan unique reste **identique** quand `needs_edit` est faux.
+8. **Trois référentiels de temps** : source absolue, fragment (`offset`), et
+   **sortie du montage** (`edit_plan.timeline.map_time`). Les sous-titres d'un
+   montage sont écrits dans le référentiel de sortie et repositionnés par plan
+   (`edit_plan.layout_at(t, output=True)`).
 
 ## Modules
 | Fichier | Rôle | Lignes |
@@ -55,13 +63,14 @@ complète n'est jamais téléchargée.
 | `chat.py` | chat replay Kick (extraction, densité, contexte) | ~190 |
 | `selection.py` | **validation pure** des extraits | ~430 |
 | `narrative.py` | **découpage narratif** TextTiling (d'après ClipsAI) | ~380 |
-| `ffmpeg.py` | commandes de rendu (coupe, face cam, ASS, netteté) | ~560 |
-| `facecam.py` | détection du visage (OpenCV YuNet, mobilité) | ~260 |
-| `pipeline.py` | pipeline local (plan → rendu → rapport) | ~430 |
+| `editing.py` | **plan de montage pur** (silences, caméras, punch-ins, morceaux) | ~645 |
+| `ffmpeg.py` | commandes de rendu (coupe, montage multi-plans, face cam, ASS) | ~1160 |
+| `facecam.py` | détection du visage (OpenCV YuNet, médiane, panneau webcam) | ~540 |
+| `pipeline.py` | pipeline local (plan → rendu → rapport) | ~580 |
 | `llm.py` | agent OpenAI Agents SDK + outils | ~470 |
-| `styles.py` | styles visuels (tiktok, streamer, arabic…) | ~280 |
-| `hooks.py` | accroche TikTok (nettoyage, découpage) | ~125 |
-| `subtitles.py` | génération ASS (2 styles, 2 référentiels de temps) | ~150 |
+| `styles.py` | styles visuels (tiktok, gaming, punch, streamer, arabic…) | ~555 |
+| `hooks.py` | accroche TikTok (nettoyage, scoring, mot d'accent) | ~225 |
+| `subtitles.py` | génération ASS (2 styles, 2 référentiels, recalage montage) | ~410 |
 | `model_picker.py` | **sélection automatique du modèle** (sonde + classement) | ~260 |
 | `service.py` | couche de service (CLI + API), comparaison de styles | ~430 |
 
@@ -100,6 +109,41 @@ seulement, **le code amont ne tourne pas ici** (`whisperx` + `torch` +
   évite de fusionner toute la vidéo en un seul extrait.
 - Sélection : `--selection auto|llm|narrative|heuristic` (`CLIPAGENT_SELECTION`).
   `auto` = LLM si clé API, sinon narratif, sinon heuristique.
+
+## Montage dynamique (`clipagent/editing.py`)
+Un extrait moderne n'est plus un plan unique : `build_edit_plan` croise la
+transcription et le style pour produire un `EditPlan` (plans + timeline +
+morceaux). Les styles `gaming`, `punch`, `tiktok`, `hype`, `hormozi`, `neon`,
+`reels` et `streamer` activent `camera_mode="auto"` ; `gaming`, `punch`,
+`hype` et `hormozi` activent aussi `tighten_silences`.
+
+- **Silences** (`plan_silence_cuts`) : blancs > 0,85 s réduits à ~0,3 s (tête et
+  queue comprises) ; la parole n'est jamais coupée (`Timeline.ranges` la couvre
+  intégralement). Un transcript relatif au fragment utilise `origin=offset`.
+- **Caméras** (`plan_camera_shots`) : `auto` ouvre sur `cam-bottom` pendant
+  l'accroche si le visage est détecté, puis alterne `full` (punch-in ou non),
+  `cam-bottom` et `pip`, avec coupes recalées sur les débuts de phrase ;
+  `dynamic` resserre le rythme ; `off` force `full` ; `facecam` garde le layout
+  caméra ; `static` garde un plan unique (chemin historique).
+- **Rendu** (`ffmpeg.build_edit_command`) : un input par morceau avec
+  `-ss` (fichier local) ou `trim`/`atrim` (fragment webm, `seek="filter"`),
+  concat video+audio, puis filtres globaux (étalonnage, vignette, ASS, logo,
+  loudnorm). Le legacy `build_cut_command` reste utilisé quand
+  `edit_plan.needs_edit` est faux.
+- **Sous-titres** : `write_clip_ass(edit_plan=…)` recale les segments sur la
+  sortie et pose `\an2\pos(540, Y)` par plan (`subtitle_margin_for_layout`) :
+  marge basse du bandeau pour `cam-bottom`/`split`/`blur`, marge PiP pour un
+  cercle en coin, marge pleine pour `full`.
+- **Hook** : `hook_emphasis` colore le mot le plus fort (≥ 3 mots seulement) avec
+  `hook_accent_color` ; `strongest_word_index` privilégie chiffres puis mots
+  forts, et le dernier à égalité.
+- **Face cam** : échantillonnage **dans l'extrait** (`start=clip.start` ou
+  `offset`), agrégation **médiane** (`aggregate_face_boxes`) et détection de
+  panneau dans les quatre coins (`webcam_corner`, haut compris).
+- **Réglages** : `--camera-mode`, `--tighten-silences/--no-tighten-silences`,
+  `CLIPAGENT_CAMERA_MODE`, `CLIPAGENT_TIGHTEN_SILENCES`, `camera_mode` et
+  `tighten_silences` dans `ClipRequest` / `ClipJobRequest` / interface web.
+  `clip.edit` (résumé sérialisable) est enregistré dans le plan JSON.
 
 ## Shorts scriptés (`scripts/gta6_short.py`)
 Le short de référence `youtube.com/shorts/uz-Iq7nCfnA` (Viceprint, 57 s, 11,8 M
@@ -182,10 +226,11 @@ groupe de 1-3 mots, recadrage large/serré alterné sur la même image.
 
 ## Commandes
 ```powershell
-.\.venv\Scripts\python.exe -m pytest                      # 326 tests
+.\.venv\Scripts\python.exe -m pytest                      # 374 tests
 .\.venv\Scripts\python.exe -m clipagent doctor            # diagnostic env
 .\.venv\Scripts\python.exe -m clipagent plan --transcript v.srt --selection narrative --min-clip 25 --max-clip 60
-.\.venv\Scripts\python.exe -m clipagent browse --url <vOD> --style tiktok
+.\.venv\Scripts\python.exe -m clipagent browse --url <vOD> --style gaming --camera-mode auto --tighten-silences
+.\.venv\Scripts\python.exe -m clipagent run --video v.mp4 --transcript v.srt --style punch --camera-mode dynamic
 .\.venv\Scripts\python.exe -m clipagent finalize --plan output\clips_plan.json --fragments output\work
 .\.venv\Scripts\python.exe scripts\gta6.py setup           # ffmpeg/yt-dlp/whisper + espace de travail
 .\.venv\Scripts\python.exe scripts\gta6.py trends --hours 24
@@ -218,6 +263,15 @@ groupe de 1-3 mots, recadrage large/serré alterné sur la même image.
   début du fragment, ne pas lire la durée.
 - Une frame d'extraction périmée fausse la détection de visage → supprimer le
   fichier **avant** extraction.
+- Un montage rendu depuis un **fragment webm** utilise `trim`/`atrim` dans le
+  filtre (`seek="filter"`), pas `-ss` par morceau : les webm MediaRecorder n'ont
+  pas de durée lisible et le seek d'entrée dérive.
+- Les sous-titres d'un montage **ne doivent pas** garder les temps source : ils
+  sont recalés sur `Timeline.map_time` et positionnés par plan, sinon ils
+  s'affichent pendant un silence coupé ou sous la bande caméra.
+- Les images d'accroche d'un édit ont un `\fad` d'entrée : la couleur d'accent
+  doit être **restaurée** après le mot accentué (`\c&H00FFFFFF&`), sinon la fin
+  du hook passe entièrement en couleur.
 - Les avertissements d'un plan JSON ne doivent pas être rejoués au run suivant.
 - `Set-Content -Encoding UTF8` (PowerShell) écrit un BOM → lire en `utf-8-sig`.
 - Les fichiers `/static` doivent être servis **sans cache** (le navigateur

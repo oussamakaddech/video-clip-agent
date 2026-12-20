@@ -5,6 +5,41 @@ Toutes les évolutions notables de **clipagent** sont consignées dans ce fichie
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le
 projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Ajouté
+
+- **Montage dynamique** (`clipagent/editing.py`, logique pure testée) :
+  resserrement des silences (jump cuts), plans caméra multiples
+  (`full`, `cam-bottom`, `pip`, `split`, `blur`), punch-in avec point de focus
+  et coupes calées sur les débuts de phrase.
+- **Modes caméra** `--camera-mode static|auto|dynamic|off|facecam`
+  (`CLIPAGENT_CAMERA_MODE`), aussi disponibles dans l'API, le service et
+  l'interface web ; `--tighten-silences/--no-tighten-silences`.
+- **Nouveaux styles** `gaming` (face cam en bandeau, liseré, punch-ins, karaoké
+  vert néon, silences resserrés) et `punch` (montage serré sans caméra, karaoké
+  rouge).
+- **Accroche** : `hook_emphasis` colorise le mot le plus fort (≥ 3 mots),
+  scoring heuristique enrichi (question, chiffre, mot fort) et suppression des
+  formules d'ouverture creuses ; consignes LLM renforcées.
+- **Sous-titres** : recalage sur le temps de sortie du montage et position
+  `\an2\pos(...)` par plan (marge bandeau caméra, PiP coin, plein cadre).
+- **Face cam** : échantillonnage dans l'extrait (et non au début de la vidéo),
+  agrégation médiane des détections, panneau webcam dans les quatre coins,
+  liseré optionnel par style.
+- **Rendu multi-plans** `build_edit_command` : un input par morceau, seek
+  d'entrée ou `trim`/`atrim` pour les fragments webm, concat vidéo/audio puis
+  filtres globaux ; `clip.edit` sérialisé dans le plan JSON.
+- 48 nouveaux tests (374 au total) : `tests/test_editing.py`, montage, styles,
+  hook, face cam, CLI/API/config.
+
+### Corrigé
+
+- Un visage détecté hors de l'extrait (ou une détection aberrante) ne fausse
+  plus le cadrage de la face cam.
+- Le chemin de rendu historique reste identique pour les styles `static` sans
+  coupe de silence (`edit_plan.needs_edit == False`).
+
 ## [0.1.0] — 2026-12-20
 
 Première version publique complète : agent IA de clipping vidéo (VOD longue →

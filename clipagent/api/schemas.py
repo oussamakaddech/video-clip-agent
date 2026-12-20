@@ -29,6 +29,8 @@ class ClipJobRequest(BaseModel):
     logo: str | None = None
     subtitles: bool = True
     facecam: bool | None = None
+    camera_mode: Literal["static", "auto", "dynamic", "off", "facecam"] | None = None
+    tighten_silences: bool | None = None
     render: bool = True
 
     @field_validator("max_clip")
