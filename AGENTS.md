@@ -159,6 +159,27 @@ livré : `output/gta6/shorts/hype-vice-city.mp4` (12 s, 12 coupes).
   vérifiée sur trois images (début, milieu, fin), pas sur une planche `fps=1`.
 - `bars` avant le crop 9:16, comme pour l'édit paroles.
 
+## Short « histoire » (`scripts/story_short.py`)
+Quatrième format, calqué sur `youtube.com/shorts/zlslOG99XNA` (« Why They Put
+Tires on a Train », 73 s) : court métrage illustré — voix off edge-tts
+(`en-US-AndrewNeural`), **une image par phrase**, sous-titres **mot à mot**
+(Montserrat ExtraBold 108, `output/story/fonts/`, `fontsdir`), coupe à chaque
+groupe de 1-3 mots, recadrage large/serré alterné sur la même image.
+- La voix commande le montage : `WordBoundary` d'edge-tts → mots → groupes
+  (`bind_punctuation` rattache la ponctuation d'origine, sinon un sous-titre
+  enjambe « permission So ») → plans quantifiés à l'image.
+- `plan_shots`, `group_words`, `build_ass`, `build_scene_command`,
+  `build_voice_command`, `build_final_command` sont purs et testés
+  (`tests/test_story_short.py`).
+- Images : Pollinations (sans clé, `output/story/work/fetch_images.py`) plafonne
+  à **576×1024** et 1 image / 45 s ; prompt **court** obligatoire (préfixe
+  « 3D cartoon animation style: » + scène + formule « cute flat-shaded
+  characters with bold black outlines… »), sinon figurine de studio ou rendu
+  réaliste. Détail et spec : `output/story/PROMPT.md`.
+- Rendu : `output/story/clips/secret-subway-v1.mp4` (brouillon), notice
+  `output/story/clips/README.md`. Commande : `python scripts/story_short.py
+  --spec <json> --out <mp4> --ffmpeg <ffmpeg>`.
+
 ## Commandes
 ```powershell
 .\.venv\Scripts\python.exe -m pytest                      # 288 tests
