@@ -182,7 +182,7 @@ groupe de 1-3 mots, recadrage large/serré alterné sur la même image.
 
 ## Commandes
 ```powershell
-.\.venv\Scripts\python.exe -m pytest                      # 288 tests
+.\.venv\Scripts\python.exe -m pytest                      # 326 tests
 .\.venv\Scripts\python.exe -m clipagent doctor            # diagnostic env
 .\.venv\Scripts\python.exe -m clipagent plan --transcript v.srt --selection narrative --min-clip 25 --max-clip 60
 .\.venv\Scripts\python.exe -m clipagent browse --url <vOD> --style tiktok
@@ -202,7 +202,7 @@ groupe de 1-3 mots, recadrage large/serré alterné sur la même image.
 - `ffmpeg` absent du système → repli automatique sur `imageio-ffmpeg`
   (binaire embarqué **avec libass** → filtre `subtitles` disponible).
 - `playwright==1.49.1` (épinglé : correspond au Chromium 1148 déjà présent).
-- OpenCV 5 : plus de cascades Haar → **YuNet** (`data/face_detection_yunet_2023mar.onnx`, 232 Ko).
+- OpenCV 5 : plus de cascades Haar → **YuNet** (`clipagent/data/face_detection_yunet_2023mar.onnx`, 232 Ko).
 - `av<16` requis par faster-whisper (PyAV 19 casse `metadata_errors`).
 - CUDA absent sur ce poste → repli CPU automatique (détection `cublas`).
 

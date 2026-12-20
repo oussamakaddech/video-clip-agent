@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use clipagent in your work or research, please cite it as below."
+type: software
+title: "clipagent — AI Video Clipping Agent"
+abstract: >-
+  Open-source AI agent that turns long videos (Kick, YouTube, Twitch VODs) into
+  vertical 9:16 subtitled clips for TikTok, YouTube Shorts and Instagram Reels.
+  Browser-based VOD analysis without full download, LLM highlight selection
+  (OpenAI Agents SDK, NVIDIA NIM, Ollama), local Whisper transcription, FFmpeg
+  rendering with hooks, facecam and karaoke captions, FastAPI web UI, and a
+  YouTube Shorts SEO/automation toolkit.
+authors:
+  - family-names: "Kaddech"
+    given-names: "Oussama"
+repository-code: "https://github.com/oussamakaddech/video-clip-agent"
+url: "https://github.com/oussamakaddech/video-clip-agent"
+license: MIT
+keywords:
+  - ai-agent
+  - video-clipping
+  - ffmpeg
+  - whisper
+  - openai-agents
+  - nvidia-nim
+  - tiktok
+  - youtube-shorts
+  - content-repurposing
+  - python
+version: "0.1.0"
+date-released: "2026-12-20"

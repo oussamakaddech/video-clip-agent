@@ -1,0 +1,19 @@
+include LICENSE
+include README.md
+include README.en.md
+include CHANGELOG.md
+include CONTRIBUTING.md
+include SECURITY.md
+include CODE_OF_CONDUCT.md
+include CITATION.cff
+include AGENTS.md
+include GUIDE_ETAPES.md
+include .env.example
+
+recursive-include docs *.md *.svg
+recursive-include examples *.srt *.txt
+recursive-include scripts *.py *.ps1
+recursive-include tests *.py
+recursive-include integrations *.py *.md *.txt LICENSE
+recursive-include .agents *.md
+recursive-include .github *.yml *.yaml *.md

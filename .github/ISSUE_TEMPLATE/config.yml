@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & discussions
+    url: https://github.com/oussamakaddech/video-clip-agent/discussions
+    about: Posez une question ou partagez vos clips réalisés avec clipagent.
+  - name: Signaler une vulnérabilité (privé)
+    url: https://github.com/oussamakaddech/video-clip-agent/security/advisories/new
+    about: Merci de ne pas ouvrir d'issue publique pour une faille de sécurité.

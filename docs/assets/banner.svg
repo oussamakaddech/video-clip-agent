@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="clipagent — AI video clipping agent">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="55%" stop-color="#171a3a"/>
+      <stop offset="100%" stop-color="#3a0d3f"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff2e88"/>
+      <stop offset="100%" stop-color="#7c5cff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="320" rx="24" fill="url(#bg)"/>
+  <rect x="54" y="70" width="132" height="180" rx="22" fill="none" stroke="url(#accent)" stroke-width="8"/>
+  <path d="M102 128 L156 160 L102 192 Z" fill="#ff2e88"/>
+  <text x="238" y="150" font-family="Segoe UI, Arial, sans-serif" font-size="72" font-weight="800" fill="#ffffff">clipagent</text>
+  <text x="240" y="202" font-family="Segoe UI, Arial, sans-serif" font-size="27" fill="#c9c9ff">AI video clipping agent — long VOD in, viral 9:16 Shorts out</text>
+  <text x="240" y="244" font-family="Segoe UI, Arial, sans-serif" font-size="21" fill="#9aa0c3">OpenAI Agents SDK · NVIDIA NIM · Whisper · FFmpeg · FastAPI · Playwright</text>
+  <g transform="translate(1090 70)">
+    <rect x="0" y="0" width="52" height="52" rx="14" fill="#ff2e88" opacity="0.9"/>
+    <rect x="66" y="0" width="52" height="52" rx="14" fill="#7c5cff" opacity="0.9"/>
+    <rect x="0" y="68" width="52" height="52" rx="14" fill="#7c5cff" opacity="0.9"/>
+    <rect x="66" y="68" width="52" height="52" rx="14" fill="#ff2e88" opacity="0.9"/>
+  </g>
+</svg>

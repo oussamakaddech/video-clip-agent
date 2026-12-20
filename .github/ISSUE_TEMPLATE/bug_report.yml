@@ -1,0 +1,55 @@
+name: Bug report
+description: Signaler un comportement inattendu ou une erreur
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Merci de remplir les champs ci-dessous pour faciliter le diagnostic.
+  - type: textarea
+    id: what
+    attributes:
+      label: Description du bug
+      description: Que s'est-il passé ? Qu'attendiez-vous ?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Étapes de reproduction
+      placeholder: |
+        1. Commande exécutée : `clipagent browse --url ...`
+        2. Style / options : ...
+        3. Sortie / trace d'erreur
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version de clipagent
+      placeholder: "0.1.0 (ou commit SHA)"
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environnement
+      placeholder: "Windows 11, Python 3.13, ffmpeg 7.x, Edge 131..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Journaux / traceback
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Vérifications
+      options:
+        - label: J'ai cherché dans les issues existantes et le README/GUIDE_ETAPES.
+          required: true
+        - label: J'ai retiré toute clé API ou information sensible des journaux.
+          required: true

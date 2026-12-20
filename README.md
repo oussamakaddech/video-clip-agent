@@ -1,14 +1,110 @@
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="clipagent — AI video clipping agent" width="100%">
+</p>
+
 # clipagent — Agent IA de clipping vidéo
 
-Projet autonome : un agent IA qui **transforme une vidéo longue en extraits
-courts verticaux**, sous-titrés, prêts à publier.
+[![CI](https://github.com/oussamakaddech/video-clip-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/oussamakaddech/video-clip-agent/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/oussamakaddech/video-clip-agent?color=ff2e88&label=release)](https://github.com/oussamakaddech/video-clip-agent/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+[![Tests](https://img.shields.io/badge/tests-326%20passing-brightgreen.svg)](#tests)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-Pipeline : **transcription → agent (LLM) → validation stricte → rendu FFmpeg → rapport**.
+**Agent IA de clipping vidéo** : transformez une **VOD longue** (Kick, YouTube,
+Twitch) ou un fichier local en **extraits courts verticaux 9:16** sous-titrés,
+avec accroche TikTok, face cam et légende prête à publier — pour **TikTok**,
+**YouTube Shorts** et **Instagram Reels**.
+
+> 🇬🇧 **English** — clipagent is an open-source AI video clipping agent that
+> analyzes long VODs directly in Edge/Chrome (no full download), selects the
+> best highlights with OpenAI Agents SDK or NVIDIA NIM, transcribes locally
+> with Whisper and renders 1080×1920 subtitled Shorts with TikTok hooks, facecam
+> and karaoke captions. It ships with a FastAPI web UI, a modular FFmpeg renderer
+> and a YouTube SEO/publishing toolkit. Read the [English overview](README.en.md).
+
+<p align="center">
+  <a href="#-démarrage-rapide">Démarrage rapide</a> ·
+  <a href="#-fonctionnalités">Fonctionnalités</a> ·
+  <a href="GUIDE_ETAPES.md">Guide pas à pas</a> ·
+  <a href="docs/">Documentation</a> ·
+  <a href="https://github.com/oussamakaddech/video-clip-agent/releases">Releases</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+---
+
+## Table des matières
+
+- [Pourquoi clipagent ?](#pourquoi-clipagent-)
+- [Pipeline](#pipeline)
+- [Installation](#installation)
+- [Démarrage rapide](#-démarrage-rapide)
+  - [Mode navigateur — sans télécharger la VOD](#-mode-navigateur--analyser-une-vod-sans-la-télécharger)
+  - [Interface web + API](#-interface-web--api)
+  - [Parcours livestream (Kick / VOD longue)](#parcours-livestream-kick--vod-longue)
+  - [Parcours classique (fichier local)](#parcours-classique-fichier-local)
+- [Fonctionnalités](#-fonctionnalités)
+  - [Sélection des moments forts](#sélection-des-moments-forts)
+  - [Styles visuels, hook TikTok et arabe](#styles-visuels-hook-tiktok-et-arabe-rtl)
+  - [Face cam format « streamer »](#face-cam--format-streamer-contenu--caméra)
+  - [Autres fournisseurs d'IA](#utiliser-une-autre-ia-nvidia-ollama-vllm)
+  - [Réglages de qualité](#réglages-de-qualité-actifs-par-défaut)
+  - [Sorties](#sorties-output)
+- [Interface web et API](#-interface-web--api)
+- [Boîte à outils GTA 6 et formats de Shorts](#-boîte-à-outils-gta-6-et-formats-de-shorts)
+- [Automatisation YouTube (SEO 2026, file US)](#-automatisation-youtube-seo-2026-prime-time-us)
+- [Tests et CI](#tests-et-ci)
+- [Structure du projet](#structure-du-projet)
+- [Documentation](#documentation)
+- [FAQ](#faq)
+- [Contribuer](#contribuer)
+- [Sécurité](#sécurité)
+- [Licence et citation](#licence-et-citation)
+
+---
+
+## Pourquoi clipagent ?
+
+- **Aucun téléchargement de VOD complète** : le mode navigateur lit la VOD dans
+  Edge/Chrome, mesure le mouvement et le chat replay, puis ne capture que les
+  fenêtres utiles (quelques dizaines de Mo au lieu de plusieurs Go).
+- **Le LLM propose, le code valide** : bornes, durées, doublons, recouvrement et
+  diversité passent par `clipagent/selection.py`, logique pure couverte par des
+  tests. Une réponse d'IA fantaisiste ne peut pas produire un clip incohérent.
+- **Fonctionne sans clé API** : repli narratif (TextTiling d'après ClipsAI) puis
+  heuristique. Le pipeline n'échoue jamais à cause du LLM.
+- **100 % local possible** : Whisper local, Whisper/ffmpeg détectés
+  automatiquement, providers compatibles OpenAI (OpenAI, NVIDIA NIM, Ollama,
+  vLLM, Together, Groq).
+- **Prêt à publier** : accroches TikTok, sous-titres karaoké, face cam du
+  streamer (OpenCV YuNet), pause dynamique, styles dédiés, crédit du créateur.
+- **Interface web moderne** : assistant en 3 étapes, suivi SSE en direct,
+  historique persistant, comparateur de styles, réglages avancés.
+- **Formats viraux** : shorts scriptés voix off, édit paroles mot à mot, montage
+  hype sur le beat, short narratif illustré.
+- **Automatisation YouTube** : audit de chaîne, audit SEO 2026, veille virale,
+  production et file d'attente OAuth avec créneaux prime-time US.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+    A[VOD Kick / YouTube / Twitch<br/>ou fichier local] --> B{Collecte}
+    B -->|Navigateur Edge/Chrome| C[Storyboard + chat replay<br/>capture ciblée]
+    B -->|yt-dlp| D[Téléchargement ciblé<br/>ou fichier local]
+    C --> E[Transcription Whisper locale]
+    D --> E
+    E --> F[Sélection des moments forts<br/>LLM · narrative · heuristique · visuelle]
+    F --> G[Validation pure<br/>bornes · durées · doublons · diversité]
+    G --> H[Rendu FFmpeg 1080×1920<br/>sous-titres · hook · face cam · karaoké]
+    H --> I[clips_plan.json / .md<br/>vignettes · best-of.mp4]
+```
 
 ```
 video.mp4 + transcript.srt
         │
-        ├─ 1. Transcript      (SRT/VTT parsing, fenêtrage, recalage sur les phrases)
+        ├─ 1. Transcript      (parsing SRT/VTT, fenêtrage, recalage sur les phrases)
         ├─ 2. Agent OpenAI    (outils : read_transcript / propose_clip / finish_selection)
         ├─ 3. Validation      (bornes, durées, doublons, recouvrement — logique pure)
         ├─ 4. Rendu FFmpeg    (coupe + recadrage 9:16 + sous-titres + vignette)
@@ -17,20 +113,26 @@ video.mp4 + transcript.srt
 
 ---
 
-## 1. Installation
+## Installation
 
-Prérequis : **Python 3.10+** et **FFmpeg**.
+Prérequis : **Python 3.10+** et **FFmpeg** (ou `imageio-ffmpeg`, détecté
+automatiquement).
 
 ```powershell
-cd $HOME\Desktop\video-clip-agent
+git clone https://github.com/oussamakaddech/video-clip-agent.git
+cd video-clip-agent
 
 # Environnement virtuel
-& "C:\Users\oussama\AppData\Local\Programs\Python\Python313\python.exe" -m venv .venv
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
-# Dépendances
+# Installation développement (tous les extras)
 pip install -e ".[dev]"
 ```
+
+Extras disponibles : `.[web]` (FastAPI + interface), `.[whisper]` (faster-whisper
+local), `.[browser]` (Playwright pour le mode navigateur), `.[download]`
+(yt-dlp), `.[dev]` (tests + outils).
 
 FFmpeg (Windows) :
 
@@ -39,16 +141,61 @@ winget install Gyan.FFmpeg        # puis rouvrir le terminal
 ```
 
 ou, sans installation système : `pip install imageio-ffmpeg` (le projet le
-détecte automatiquement).
+détecte automatiquement, binaire embarqué avec libass → filtre `subtitles`).
 
-Clé API (optionnelle — sans elle, le projet fonctionne en mode heuristique) :
+Clé API (optionnelle — sans elle, le projet fonctionne en sélection narrative
+ou heuristique) :
 
 ```powershell
 Copy-Item .env.example .env
-# puis renseigner OPENAI_API_KEY=sk-...
+# puis renseigner OPENAI_API_KEY=sk-... (ou NVIDIA NIM / Ollama, voir plus bas)
 ```
 
-## 2. Interface web + API
+Diagnostic rapide de l'environnement :
+
+```powershell
+clipagent doctor
+```
+
+---
+
+## 🚀 Démarrage rapide
+
+### 🥇 Mode navigateur — analyser une VOD **sans la télécharger**
+
+```powershell
+clipagent browse --url "https://kick.com/<pseudo>/videos/<id>" --output output_kick
+```
+
+Le projet ouvre la VOD dans **Edge/Chrome**, la balaie, capture uniquement les
+fenêtres utiles, transcrit l'audio en local et rend les clips verticaux.
+Aucun téléchargement de la VOD complète (plusieurs Go) : quelques dizaines de Mo.
+
+```
+storyboard (1 image / 60 s, mouvement mesuré dans la page)
+   → pics de mouvement → fenêtres candidates
+   → chat replay lu dans le DOM (signal sémantique gratuit)
+   → capture AUDIO seule (≈ 250 Ko / 30 s) → transcription Whisper locale
+   → l'agent LLM choisit les extraits (titre + hook)
+   → capture AUDIO+VIDÉO des seuls extraits retenus
+   → ffmpeg : 1080×1920 + sous-titres + hook
+```
+
+> **Edge ou Chrome obligatoire** : le Chromium de Playwright n'a pas les codecs
+> H.264 (Kick sert en HLS/H.264). Le projet tente `msedge`, puis `chrome`.
+
+Options utiles : `--step 60` (pas du storyboard), `--candidates 8`,
+`--window 35`, `--num-clips 6`, `--whisper tiny|base|small`, `--language fr`,
+`--style tiktok`, `--channel auto|msedge|chrome`, `--headed`.
+
+Re-sélectionner et re-rendre **sans rien re-capturer** (≈ 30 s au lieu de 25 min) :
+
+```powershell
+clipagent plan --transcript output\candidates.srt --output output --num-clips 6
+clipagent finalize --plan output\clips_plan.json --fragments output\work --output output --style tiktok
+```
+
+### 🌐 Interface web + API
 
 ```powershell
 pip install -e ".[web]"
@@ -61,114 +208,10 @@ consigne libre — puis de **suivre l'avancement en direct** (journal, barre de
 progression) et de **prévisualiser/télécharger** chaque extrait ainsi que la
 vidéo best-of.
 
-### API HTTP
-
-| Méthode | Route | Rôle |
-|---|---|---|
-| `GET` | `/api/health` | état du service (ffmpeg, Whisper, OpenCV, IA, disque) |
-| `GET` | `/api/styles` | catalogue des styles et des profils |
-| `POST` | `/api/jobs` | crée une tâche → `{id}` |
-| `GET` | `/api/jobs` | liste des tâches |
-| `GET` | `/api/jobs/{id}` | état détaillé (progression, journal, extraits) |
-| `DELETE` | `/api/jobs/{id}` | annule / supprime une tâche |
-| `GET` | `/api/jobs/{id}/events` | suivi en direct (Server-Sent Events) |
-| `GET` | `/api/jobs/{id}/clips/{n}` | télécharge un extrait (MP4) |
-| `GET` | `/api/jobs/{id}/best-of` | télécharge la vidéo best-of |
-| `GET` | `/api/jobs/{id}/report` | rapport Markdown |
-| `GET` | `/api/jobs/{id}/usage` | taille des artefacts sur disque |
-| `POST` | `/api/upload` | téléverse une vidéo / transcription |
-
-Exemple :
-
-```bash
-curl -X POST http://127.0.0.1:8765/api/jobs \
-  -H "Content-Type: application/json" \
-  -d '{"url":"https://kick.com/…/videos/…","style":"streamer","num_clips":6,"render":true}'
-```
-
-Chaque tâche tourne dans un **thread** dédié : l'API reste responsive, et le
-progrès est poussé en direct vers l'interface.
-
-### Interface web
-
-- **Thème clair / sombre** (bouton 🌙, mémorisé) — les deux thèmes sont définis par variables CSS.
-- **Pastilles d'état** en direct : IA, ffmpeg, Whisper, OpenCV, modèle utilisé — le test du fournisseur LLM est fait **en arrière-plan** pour ne pas bloquer l'affichage.
-- **Assistant en 3 étapes** numérotées (source → réglages → lancement), avec ligne de liaison verticale.
-- **Suivi en direct** : barre de progression animée, indicateur pulsant, journal horodaté, 4 métriques (durée, extraits, taille disque, étapes).
-- **Résultats** : cartes vidéo 9:16 avec badge n°, durée, titre, score, accroche mis en évidence, boutons *Rapport* / *Télécharger* ; encart *Best-of* ; bouton « tout télécharger ».
-- **Squelettes de chargement** pendant la génération, **toasts** de notification, **historique** des tâches cliquable (la tâche est rechargée via `#job=<id>`).
-- **Glisser-déposer** pour la vidéo et la transcription, **raccourci clavier** `Ctrl+Entrée` pour lancer, `prefers-reduced-motion` respecté.
-
-Hook d'automatisation (tests e2e, pilotage console) : `window.clipagent.{start,watch,openJob,renderResults}`.
-
-### Robustesse du backend
-
-| Protection | Détail |
-|---|---|
-| **Validation préalable** | source inexistante, URL invalide, durée incohérente, disque < 2 Go → HTTP **422** avec le motif exact (rien ne démarre) |
-| **Concurrence bornée** | 2 tâches navigateur simultanées au maximum (`Semaphore`) : les autres attendent, la machine ne sature pas |
-| **Retries de capture** | une coupure réseau pendant le streaming est retentée 2× avec relance de la lecture |
-| **Annulation** | `DELETE /api/jobs/{id}` interrompt la tâche au prochain point de progression |
-| **Rétention** | `purge(keep=20)` supprime les tâches terminées les plus anciennes |
-| **Diagnostic fournisseur** | `GET /api/provider` teste la joignabilité du modèle (NVIDIA / OpenAI / Ollama) |
-| **Persistance des tâches** | chaque tâche est écrite dans `output/.jobs/<id>.json` et **rechargée au démarrage** : les liens de téléchargement survivent à un redémarrage |
-| **Cache de transcription** | empreinte SHA-1 du média → le SRT est réutilisé (2 s au lieu de 40 s sur un même fichier) |
-| **Configuration éditable** | `GET/POST /api/config` lit et écrit le `.env` (modèle, endpoint, clé, Whisper, codec, CRF…) sans toucher aux fichiers à la main |
-| **Mesures par phase** | chaque tâche publie ses durées (téléchargement / transcription / analyse / rendu), affichées dans l'interface |
-
-### L'interface en un coup d'œil
-
-- **Tableau de bord** : tâches, extraits produits, durée cumulée, espace disque.
-- **Timeline** : la position de chaque extrait dans la source (cliquable).
-- **Fiche extrait** (clic sur une vignette) : position, score, accroche, justification, mots-clés, actions.
-- **Mesures de phase** affichées sous le journal : où part réellement le temps.
-- **Réglages persistés** : modèle, endpoint, clé API et modèle Whisper modifiables depuis l'interface (écrits dans le `.env`).
-- **Démarrage rapide** : trois boutons (VOD / vidéo / transcription) qui pré-remplissent le formulaire.
-
-### Couche de service
-
-`clipagent/service.py` factorise les opérations (`analyze`, `render`,
-`transcribe_media`, `download_video`) avec un **rappel de progression**
-`on_progress(message, ratio)` : le CLI, l'API et les tests utilisent le même
-code, et l'interface web reçoit l'avancement en direct.
-
-```python
-from clipagent.service import ClipRequest, analyze
-
-result = analyze(
-    ClipRequest(url="https://kick.com/…/videos/…", style="streamer", num_clips=6),
-    on_progress=lambda msg, ratio: print(f"{ratio:5.0%} {msg}"),
-)
-```
-
-## 2b. Utilisation en ligne de commande
-
-### 🥇 Mode navigateur — analyser une VOD **sans la télécharger**
-
-```powershell
-clipagent browse --url "https://kick.com/<pseudo>/videos/<id>" --output output_kick
-```
-
-Le projet ouvre la VOD dans **Edge/Chrome**, la balaie, capture uniquement les
-fenêtres utiles, transcribe l'audio en local et rend les clips verticaux.
-Aucun téléchargement de la VOD complète (plusieurs Go) : quelques dizaines de Mo.
-
-```
-storyboard (1 image / 60 s, mouvement mesuré dans la page)
-   → pics de mouvement → fenêtres candidates
-   → capture AUDIO seule (≈ 250 Ko / 30 s) → transcription Whisper locale
-   → l'agent LLM choisit les extraits (titre + hook)
-   → capture AUDIO+VIDÉO des seuls extraits retenus
-   → ffmpeg : 1080×1920 + sous-titres + hook
-```
-
-> **Edge ou Chrome obligatoire** : le Chromium de Playwright n'a pas les codecs
-> H.264 (Kick sert en HLS/H.264). Le projet tente `msedge`, puis `chrome`.
-
 ### Parcours livestream (Kick / VOD longue)
 
 ```powershell
-# 1. Télécharger la VOD
+# 1. Télécharger la VOD (ou audio seul / sections ciblées)
 clipagent fetch --url "https://kick.com/xxx/videos/123456" --out downloads
 
 # 2. Transcrire en local (Whisper)
@@ -185,8 +228,9 @@ clipagent render --plan output\clips_plan.json --video .\downloads\vod.mp4 --tra
 > (12 000 caractères) analysées une par une par l'agent, puis les propositions
 > sont fusionnées, dédoublonnées et triées. `--max-chunks` borne le nombre de
 > portions analysées (12 par défaut) pour maîtriser le nombre d'appels LLM.
+> Connexion faible : `--audio-only` ou `--sections "120-180,900-940"`.
 
-### Parcours classique
+### Parcours classique (fichier local)
 
 ```powershell
 # a) Analyser une vidéo + transcription (sans rendre)
@@ -216,6 +260,8 @@ Options principales :
 | `--model` | `gpt-4o-mini` | modèle LLM (tout modèle compatible OpenAI) |
 | `--instruction` | — | consigne libre (« cible les passages techniques »…) |
 | `--profile` | `default` | préréglage : `livestream` (12 extraits), `podcast`, `short` |
+| `--selection` | `auto` | `auto`, `llm`, `narrative`, `heuristic` |
+| `--style` | `default` | style visuel (`tiktok`, `hype`, `streamer`, `arabic`…) |
 | `--no-subtitles` | off | désactive l'incrustation des sous-titres |
 | `--ffmpeg` | auto | chemin explicite de ffmpeg |
 
@@ -248,90 +294,41 @@ utiliser d'outils (embeddings, garde-fous, parseurs, modèles de vision), puis o
 > et alloue 1024 tokens, sinon le modèle est faussement éliminé.
 
 Le classement est **mis en cache 24 h** (`%LOCALAPPDATA%\clipagent\model_bench.json`).
-
 Côté interface : bouton **« 🔎 Trouver le meilleur modèle »** dans les réglages
 avancés, qui affiche le classement (score, latence) et permet de retenir un modèle.
 
-## 2d. Comparateur de styles, édition et réglages avancés
+---
 
-### Comparateur de styles
+## ✨ Fonctionnalités
 
-Un bouton **« Comparer les styles »** rend **le même extrait dans 4 styles**
-(streamer, tiktok, hype, reels) et les affiche **côte à côte** dans une modale,
-avec un bouton « Retenir ce style » qui applique le gagnant à la tâche.
+### Sélection des moments forts
 
-Les rendus réutilisent les fragments déjà capturés (ou la vidéo locale) : **aucun
-flux n'est retéléchargé**, la comparaison prend ~30 s.
+Sans clé API, l'agent ne découpe pas au hasard : il cherche les **changements
+de sujet** dans la transcription et pose les bornes sur des fins de phrases.
+L'algorithme est le TextTiling de ClipsAI (`docs/clipsai-analyse.md`), porté en
+Python pur — aucun modèle, aucun réseau, quelques millisecondes.
 
-```bash
-POST /api/jobs/{id}/compare   {"clip_index": 1, "styles": ["streamer","tiktok","hype"]}
-```
-
-### Édition des titres et accroches
-
-Les titres et accroches sont **modifiables directement dans la grille**
-(`contenteditable`) ; « 💾 Enregistrer » persiste via l'API et réécrit le
-rapport :
-
-```bash
-PATCH /api/jobs/{id}/clips/{index}   {"title": "...", "hook": "..."}
-```
-
-### Réglages avancés (panneau dépliable)
-
-| Famille | Choix |
+| `--selection` | Comportement |
 |---|---|
-| **IA** | 5 fournisseurs (OpenAI, NVIDIA NIM, Ollama, Together, Groq) + **catalogue des modèles du endpoint** (`GET /api/models`) filtré sur ceux qui savent utiliser des outils ; choix du modèle précis |
-| **Whisper** | 6 modèles (`tiny` → `large-v3`, `distil-large-v3`), précision (beam 1/5/8), coupe des silences (VAD), timestamps par mot |
-| **OpenCV** | détecteur `yunet` ou `haar`, nombre d'échantillons pour la détection de la webcam |
-| **ffmpeg** | chemin de l'exécutable (version affichée), **codec** (H.264 / H.265 / VP9), CRF, preset, FPS, netteté, ajustement couleur, bitrate audio |
+| `auto` (défaut) | LLM si `OPENAI_API_KEY`, sinon narratif, sinon heuristique |
+| `llm` | agent uniquement (repli narratif si l'agent échoue) |
+| `narrative` | TextTiling uniquement |
+| `heuristic` | fenêtre glissante (ancien repli, conservé pour comparer) |
 
-```bash
-GET /api/options   # catalogue complet des réglages + versions détectées
-```
+Le mode retenu apparaît dans le rapport : `mode: llm`, `narrative`, `heuristic`
+ou `visuel`.
 
-## 3. Sorties (`output/`)
+**Les 5 leviers de qualité** :
 
-| Fichier | Contenu |
+| Levier | Effet |
 |---|---|
-| `clips_plan.json` | plan machine-readable (bornes, titres, scores, chemins) |
-| `clips_plan.md` | rapport lisible, tableau + justification de chaque extrait |
-| `<video>_01_<titre>.mp4` | extrait vertical (1080×1920), sous-titré |
-| `<video>_01.jpg` | vignette de couverture |
-| `<video>_best_of.mp4` | concaténation de tous les extraits |
+| **Ancrage hook** | le début du clip est déplacé vers la première phrase vraiment « accrocheuse » (question, chiffre, annonce) |
+| **Diversité** | deux extraits qui racontent la même chose (titres trop proches) sont écartés |
+| **Chat replay** | une vague de messages signale un moment fort ; le chat est aussi fourni à l'IA comme contexte |
+| **Fenêtres espacées** | les candidats couvrent toute la durée du live, pas seulement le début |
+| **Score composite** | le classement combine image (55 %) **et** communauté (45 %), pas seulement le mouvement |
 
-## 3b. Utiliser une autre IA (NVIDIA, Ollama, vLLM…)
-
-Tout endpoint compatible OpenAI fonctionne. Le projet bascule tout seul sur
-l'API **Chat Completions** quand une `base_url` est fournie (l'API `/responses`
-d'OpenAI n'existe pas chez ces fournisseurs).
-
-```powershell
-# NVIDIA NIM (clé nvapi-… depuis https://build.nvidia.com)
-clipagent plan --video .\ma-video.mp4 --transcript .\ma-video.srt `
-  --base-url https://integrate.api.nvidia.com/v1 `
-  --model meta/llama-3.1-70b-instruct `
-  --api-key nvapi-XXXXXXXX `
-  --non-strict-tools
-```
-
-Equivalents :
-
-| Fournisseur | `--base-url` | modèle conseillé |
-|---|---|---|
-| NVIDIA NIM | `https://integrate.api.nvidia.com/v1` | `meta/llama-3.1-70b-instruct`, `qwen/qwen2.5-coder-32b-instruct` |
-| Ollama (local) | `http://localhost:11434/v1` | `qwen2.5:14b`, `llama3.1:8b` |
-| vLLM (local) | `http://localhost:8000/v1` | nom du modèle servi |
-| Together / Groq | `https://api.together.xyz/v1`, `https://api.groq.com/openai/v1` | `meta-llama/…`, `llama-3.3-70b-versatile` |
-
-> `--non-strict-tools` : certains endpoints refusent le schéma JSON strict des
-> outils. En cas d'erreur « tool schema », ajoutez cette option.
-> Variables d'environnement équivalentes : `CLIPAGENT_BASE_URL`,
-> `CLIPAGENT_MODEL`, `CLIPAGENT_CHAT_COMPLETIONS`, `CLIPAGENT_STRICT_TOOLS`.
-
-## 3c. Styles visuels, hook TikTok et arabe
-
-### Styles
+### Styles visuels, hook TikTok et arabe (RTL)
 
 ```powershell
 clipagent render --plan output\clips_plan.json --video .\ma-video.mp4 --transcript .\ma-video.srt --style tiktok
@@ -349,43 +346,22 @@ clipagent render --plan output\clips_plan.json --video .\ma-video.mp4 --transcri
 
 Chaque style contrôle : le recadrage, le zoom progressif, la police, la taille,
 la couleur, le contour, la position et le fond des sous-titres **et** de
-l'accroche. Tout est défini dans `clipagent/styles.py` (un seul endroit à
-modifier pour en ajouter un).
+l'accroche. Tout est défini dans `clipagent/styles.py`.
 
-### Hook TikTok
+**Hook TikTok** : l'agent rédige une **accroche de 4 à 9 mots**, affichée
+pendant les 3 premières secondes en gros en haut de l'image (`--no-hook` pour
+désactiver, `--hook-duration 4` pour la durée). La police s'auto-cale pour ne
+jamais déborder.
 
-L'agent rédige pour chaque extrait une **accroche de 4 à 9 mots**, affichée
-pendant les 3 premières secondes en gros en haut de l'image :
+**Arabe (RTL)** : le prompt passe en arabe (`title`, `reason`, `hook`), le style
+`arabic` est choisi automatiquement pour `ar`, `fa`, `he`, `ur`, et le rendu
+passe par **libass** (shaping et ordre droite-à-gauche corrects, `؟` compris).
 
-```
-  LA RÉPONSE TIENT EN
-  UNE PHRASE
-```
-
-* le hook vient de l'agent (outil `propose_clip`, champ `hook`) ;
-* à défaut, il est déduit de la première phrase de l'extrait ;
-* `--no-hook` le désactive, `--hook-duration 4` change sa durée ;
-* la police s'auto-cale pour ne jamais déborder de la largeur.
-
-### Arabe (RTL)
-
-```powershell
-clipagent transcribe --video .\arabe.mp4 --output .\arabe.srt --model small --language ar
-clipagent plan --transcript .\arabe.srt --language ar --style arabic --output output
-clipagent render --plan output\clips_plan.json --video .\arabe.mp4 --transcript .\arabe.srt --style arabic
-```
-
-* le prompt passe en arabe (`title`, `reason`, `hook` en arabe) ;
-* le style `arabic` est choisi automatiquement pour une langue RTL
-  (`ar`, `fa`, `he`, `ur`) ;
-* le rendu passe par **libass** : la mise en forme des lettres (shaping) et
-  l'ordre droite-à-gauche sont corrects, ponctuation arabe comprise (`؟`).
-
-## 3d. Face cam — format « streamer » (contenu + caméra)
+### Face cam — format « streamer » (contenu + caméra)
 
 Format de référence : le contenu occupe le haut, la **caméra du streamer en
-plein cadre** occupe le bas. Le visage est **redétecté** (OpenCV YuNet) dans
-la source, la région caméra est isolée puis redimensionnée sur la bande basse.
+plein cadre** occupe le bas. Le visage est **redétecté** (OpenCV YuNet) dans la
+source, la région caméra est isolée puis redimensionnée sur la bande basse.
 
 ```
 ┌──────────────────────┐
@@ -398,160 +374,152 @@ la source, la région caméra est isolée puis redimensionnée sur la bande bass
 └──────────────────────┘
 ```
 
-* style `streamer` : exactement ce layout (56 / 44) ;
-* style `tiktok` : même layout + accroche plus affirmée ;
-* styles `podcast` / `clean` : pas de face cam ;
-* `--no-subtitles` : rend la vidéo **sans** sous-titres (comme la référence) ;
-* `--logo logo.png` : badge image posé en haut à gauche (comme la référence).
-
-### Détection fiable de la webcam
+- style `streamer` : exactement ce layout (56 / 44) ;
+- style `tiktok` : même layout + accroche plus affirmée ;
+- styles `podcast` / `clean` : pas de face cam ;
+- `--no-subtitles` : rend la vidéo **sans** sous-titres ;
+- `--logo logo.png` : badge image posé en haut à gauche.
 
 Un stream contient souvent d'autres visages (illustrations d'un site, photos).
 Le projet retient la face **la plus persistante ET la plus mobile** : une vraie
 webcam bouge entre deux images, une illustration reste figée.
 
+### Utiliser une autre IA (NVIDIA, Ollama, vLLM…)
+
+Tout endpoint compatible OpenAI fonctionne. Le projet bascule tout seul sur
+l'API **Chat Completions** quand une `base_url` est fournie.
+
 ```powershell
-clipagent finalize --plan output\clips_plan.json --fragments output\work --style streamer --no-subtitles
+# NVIDIA NIM (clé nvapi-… depuis https://build.nvidia.com)
+clipagent plan --video .\ma-video.mp4 --transcript .\ma-video.srt `
+  --base-url https://integrate.api.nvidia.com/v1 `
+  --model meta/llama-3.1-70b-instruct `
+  --api-key nvapi-XXXXXXXX `
+  --non-strict-tools
 ```
 
-## 3e. Réglages de qualité (actifs par défaut)
+| Fournisseur | `--base-url` | modèle conseillé |
+|---|---|---|
+| OpenAI | (défaut) | `gpt-4o-mini`, `gpt-4o` |
+| NVIDIA NIM | `https://integrate.api.nvidia.com/v1` | `meta/llama-3.1-70b-instruct`, `qwen/qwen2.5-coder-32b-instruct` |
+| Ollama (local) | `http://localhost:11434/v1` | `qwen2.5:14b`, `llama3.1:8b` |
+| vLLM (local) | `http://localhost:8000/v1` | nom du modèle servi |
+| Together / Groq | `https://api.together.xyz/v1`, `https://api.groq.com/openai/v1` | `meta-llama/…`, `llama-3.3-70b-versatile` |
+
+> `--non-strict-tools` : certains endpoints refusent le schéma JSON strict des
+> outils. Variables équivalentes : `CLIPAGENT_BASE_URL`, `CLIPAGENT_MODEL`,
+> `CLIPAGENT_CHAT_COMPLETIONS`, `CLIPAGENT_STRICT_TOOLS`.
+
+### Réglages de qualité (actifs par défaut)
 
 | Réglage | Valeur | Pourquoi |
 |---|---|---|
 | `unsharp=5:5:0.6` | après l'agrandissement | une source 360p/480p montée en 1080×1920 est molle : l'accentuation rend le texte lisible |
 | `eq=contrast=1.06:brightness=0.012:saturation=1.08` | léger | les écrans de stream sont ternes |
-| `libx264 -crf 18 -preset slow -profile:v high` | CRF 18 | CRF 21 → 18 : ~30 % de détails en plus (fichier ~1,5× plus gros) |
+| `libx264 -crf 18 -preset slow -profile:v high` | CRF 18 | ~30 % de détails en plus |
 | `-r 30` | constant | évite les à-coups de cadence |
-| `aac 192k / 48 kHz` | audio | voix plus nette |
+| `aac 192k / 48 kHz` + loudnorm | audio | voix plus nette et niveau homogène |
 | Whisper `small` | sous-titres | `--whisper small` : bien plus fiable que `tiny` |
 
-```powershell
-# rendu haute qualité
-clipagent finalize --plan output\clips_plan.json --fragments output\work --style streamer --whisper small
-```
+### Sorties (`output/`)
 
-## 4. Comment l'agent décide (le « niveau de clipping »)
-
-```
-VOD 3 h
-  │
-  ├─ 1. storyboard      1 image JPEG / 60 s, mouvement mesuré dans la page
-  │                    + chat replay lu dans le DOM (signal sémantique gratuit)
-  ├─ 2. classement     score composite = 55 % mouvement + 45 % activité du chat
-  │                    → 8 fenêtres candidates, espacées sur toute la durée
-  ├─ 3. capture        audio+vidéo des seules fenêtres retenues (≈ 10 Mo / 80 s)
-  │                    → transcription Whisper 100 % locale
-  ├─ 4. agent LLM      lit les transcriptions + l'activité du chat
-  │                    → titre, raison, score et hook TikTok par extrait
-  └─ 5. validation     (code pur, jamais le LLM)
-                       · bornes recalées sur les fins de phrases
-                       · durée forcée dans [min, max]
-                       · début ancré sur une phrase « accrocheuse »
-                       · recouvrement < 35 % entre extraits
-                       · titres trop proches écartés (diversité des sujets)
-```
-
-### Les 5 leviers de qualité
-
-| Levier | Effet |
+| Fichier | Contenu |
 |---|---|
-| **Ancrage hook** | le début du clip est déplacé vers la première phrase vraiment « accrocheuse » (question, chiffre, annonce) — sinon on perd les 2 premières secondes |
-| **Diversité** | deux extraits qui racontent la même chose (titres trop proches) sont écartés |
-| **Chat replay** | une vague de messages signale un moment fort ; le chat est aussi fourni à l'IA comme contexte |
-| **Fenêtres espacées** | les candidats couvrent toute la durée du live, pas seulement le début |
-| **Score composite** | le classement combine image **et** communauté, pas seulement le mouvement |
+| `clips_plan.json` | plan machine-readable (bornes, titres, scores, chemins) |
+| `clips_plan.md` | rapport lisible, tableau + justification de chaque extrait |
+| `<video>_01_<titre>.mp4` | extrait vertical (1080×1920), sous-titré |
+| `<video>_01.jpg` | vignette de couverture |
+| `<video>_best_of.mp4` | concaténation de tous les extraits |
 
-### Sélection narrative (TextTiling, d'après ClipsAI)
+---
 
-Sans clé API, l'agent ne découpe plus au hasard : il cherche les **changements
-de sujet** dans la transcription et pose les bornes sur des fins de phrases.
-L'algorithme est le TextTiling de ClipsAI (`docs/clipsai-analyse.md`), porté en
-Python pur — aucun modèle, aucun réseau, quelques millisecondes.
+## 🖥️ Interface web et API
 
 ```powershell
-# forcer le découpage narratif (sans LLM)
-clipagent plan --transcript v.srt --selection narrative --min-clip 25 --max-clip 60
-
-# comparer deux stratégies sur la même transcription
-clipagent plan --transcript v.srt --selection heuristic
-clipagent plan --transcript v.srt --selection narrative
+pip install -e ".[web]"
+clipagent-server                     # http://127.0.0.1:8765
 ```
 
-| `--selection` | Comportement |
+### API HTTP
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| `GET` | `/api/health` | état du service (ffmpeg, Whisper, OpenCV, IA, disque) |
+| `GET` | `/api/styles` | catalogue des styles et des profils |
+| `POST` | `/api/jobs` | crée une tâche → `{id}` |
+| `GET` | `/api/jobs` | liste des tâches |
+| `GET` | `/api/jobs/{id}` | état détaillé (progression, journal, extraits) |
+| `DELETE` | `/api/jobs/{id}` | annule / supprime une tâche |
+| `GET` | `/api/jobs/{id}/events` | suivi en direct (Server-Sent Events) |
+| `GET` | `/api/jobs/{id}/clips/{n}` | télécharge un extrait (MP4) |
+| `GET` | `/api/jobs/{id}/best-of` | télécharge la vidéo best-of |
+| `GET` | `/api/jobs/{id}/report` | rapport Markdown |
+| `GET` | `/api/jobs/{id}/usage` | taille des artefacts sur disque |
+| `POST` | `/api/upload` | téléverse une vidéo / transcription |
+| `POST` | `/api/jobs/{id}/compare` | compare un extrait dans plusieurs styles |
+| `PATCH` | `/api/jobs/{id}/clips/{index}` | édite titre / accroche |
+| `GET/POST` | `/api/config` | lit / écrit la configuration `.env` |
+| `GET` | `/api/options`, `/api/models`, `/api/provider` | catalogues et diagnostic fournisseur |
+
+Exemple :
+
+```bash
+curl -X POST http://127.0.0.1:8765/api/jobs \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://kick.com/…/videos/…","style":"streamer","num_clips":6,"render":true}'
+```
+
+Chaque tâche tourne dans un **thread** dédié : l'API reste responsive, et le
+progrès est poussé en direct vers l'interface (SSE).
+
+### Interface web
+
+- **Thème clair / sombre** (bouton 🌙, mémorisé) — variables CSS.
+- **Pastilles d'état** en direct : IA, ffmpeg, Whisper, OpenCV, modèle utilisé.
+- **Assistant en 3 étapes** (source → réglages → lancement).
+- **Suivi en direct** : barre de progression animée, journal horodaté, 4 métriques.
+- **Résultats** : cartes vidéo 9:16 (badge n°, durée, titre, score, accroche),
+  encart *Best-of*, bouton « tout télécharger », téléchargement ZIP.
+- **Tableau de bord**, **timeline** cliquable, **fiche extrait**, **historique**.
+- **Comparateur de styles** : rend le même extrait dans 4 styles côte à côte.
+- **Édition inline** des titres et accroches (`contenteditable` + API).
+- **Réglages avancés** : IA, Whisper, OpenCV, ffmpeg, modèle auto.
+- **Glisser-déposer**, raccourci `Ctrl+Entrée`, squelettes, toasts,
+  `prefers-reduced-motion` respecté.
+
+Hook d'automatisation : `window.clipagent.{start,watch,openJob,renderResults}`.
+
+### Robustesse du backend
+
+| Protection | Détail |
 |---|---|
-| `auto` (défaut) | LLM si `OPENAI_API_KEY`, sinon narratif, sinon heuristique |
-| `llm` | agent uniquement (repli narratif si l'agent échoue) |
-| `narrative` | TextTiling uniquement |
-| `heuristic` | fenêtre glissante (ancien repli, conservé pour comparer) |
+| **Validation préalable** | source/URL/durée/disque (< 2 Go) → HTTP **422** avec le motif exact |
+| **Concurrence bornée** | 2 tâches navigateur simultanées (`Semaphore`) |
+| **Retries de capture** | coupure réseau retentée 2× avec relance de la lecture |
+| **Annulation** | `DELETE /api/jobs/{id}` interrompt la tâche au prochain point de progression |
+| **Rétention** | `purge(keep=20)` supprime les tâches terminées les plus anciennes |
+| **Persistance des tâches** | `output/.jobs/<id>.json`, rechargées au démarrage |
+| **Cache de transcription** | empreinte SHA-1 du média → le SRT est réutilisé |
+| **Mesures par phase** | durées téléchargement / transcription / analyse / rendu |
 
-Le mode retenu apparaît dans le rapport : `mode: llm`, `narrative`, `heuristic`
-ou `visuel`.
+### Couche de service
 
-### Re-sélectionner sans rien re-capturer
+`clipagent/service.py` factorise les opérations (`analyze`, `render`,
+`transcribe_media`, `download_video`) avec un **rappel de progression**
+`on_progress(message, ratio)` : le CLI, l'API et les tests utilisent le même code.
 
-Le transcript des fenêtres retenues est sauvegardé (`candidates.srt`) : on peut
-rejouer la sélection avec d'autres consignes, puis re-rendre **depuis les
-fragments déjà capturés** (30 s au lieu de 25 min) :
+```python
+from clipagent.service import ClipRequest, analyze
 
-```powershell
-clipagent plan --transcript output\candidates.srt --output output --num-clips 6
-clipagent finalize --plan output\clips_plan.json --fragments output\work --output output --style tiktok
+result = analyze(
+    ClipRequest(url="https://kick.com/…/videos/…", style="streamer", num_clips=6),
+    on_progress=lambda msg, ratio: print(f"{ratio:5.0%} {msg}"),
+)
 ```
 
-L'agent (OpenAI Agents SDK) ne fait que **proposer** des extraits via l'outil
-`propose_clip`. Toute la validation est assurée par `clipagent/selection.py`,
-en logique pure et testée :
+---
 
-* bornes recalées sur les fins de phrases de la transcription ;
-* durée forcée dans `[min_clip, max_clip]` ;
-* suppression des propositions qui se recouvrent fortement (IoU ≥ 0,55) ;
-* tri par score, puis sélection du nombre demandé.
-
-Ce découplage garantit qu'une réponse d'IA fantaisiste ne peut pas produire un
-clip incohérent.
-
-**Mode heuristique** (sans clé API) : score de chaque segment (densité de
-mots + signaux d'accroche : « la clé », « tout le monde », « première fois »…)
-puis assemblage des meilleurs segments consécutifs.
-
-## 5. Tests
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest      # 228 tests
-```
-
-La suite couvre le parsing SRT/VTT, la validation des clips, le découpage
-narratif, la construction des commandes FFmpeg, l'orchestration du pipeline et
-la boîte à outils GTA 6 (styles, cadrages, montage scripté) — aucun appel réseau,
-aucun binaire externe requis.
-
-## 6. Structure
-
-```
-clipagent/
-├── config.py      # réglages (env + CLI)
-├── models.py      # Segment / ClipProposal / Clip
-├── transcript.py  # lecture SRT/VTT, fenêtrage, export
-├── selection.py   # validation pure (bornes, durées, doublons, heuristique)
-├── narrative.py   # découpage narratif TextTiling (d'après ClipsAI)
-├── llm.py         # agent OpenAI Agents SDK + outils
-├── ffmpeg.py      # sonde, coupe, recadrage, sous-titres, concat
-├── pipeline.py    # orchestration + rapport
-└── cli.py         # interface en ligne de commande
-```
-
-## 7. Pièges connus
-
-* **Sans ffmpeg** : l'analyse fonctionne, seul le rendu échoue (message explicite).
-* **Sous-titres** : incrustés via le filtre `subtitles` de FFmpeg (nécessite
-  `libass`, présent dans les builds FFmpeg officiels).
-* **Découpe à la frame près** : le rendu recode (`libx264`) ; le mode rapide
-  `--fast` n'est pas exposé en CLI car il coupe sur la keyframe suivante.
-* **Modèles locaux** : le SDK Agents accepte d'autres fournisseurs via
-  `LiteLLM` (`--model openai/...`, `--model anthropic/...` avec les variables
-  d'environnement correspondantes).
-
-## 8. Boîte à outils GTA 6 (`scripts/`)
+## 🎮 Boîte à outils GTA 6 et formats de Shorts
 
 Un second atelier, orienté **contenu gaming** : il prend une VOD de stream (ou
 une fenêtre déjà téléchargée), trouve les moments, et rend des clips verticaux
@@ -566,11 +534,9 @@ habillés « Vice City » — avec ou sans le visage du streamer.
 .\.venv\Scripts\python.exe scripts\gta6.py check output\gta6\jobs\<id>\edits\clip_1_gta6.mp4
 ```
 
-### Le style GTA 6
-
-Pastille `GTA 6` animée, accroche blanche à contour noir et ombre rose,
-sous-titres **karaoké** (mot actif rose `#FF2E88`), étalonnage (+10 % saturation,
-+5 % contraste, vignettage), CTA de fin. Trois cadrages :
+**Le style GTA 6** : pastille `GTA 6` animée, accroche blanche à contour noir et
+ombre rose, sous-titres **karaoké** (mot actif rose `#FF2E88`), étalonnage (+10 %
+saturation, +5 % contraste, vignettage), CTA de fin. Trois cadrages :
 
 | `--layout` | Image | Quand |
 |---|---|---|
@@ -579,32 +545,62 @@ sous-titres **karaoké** (mot actif rose `#FF2E88`), étalonnage (+10 % saturati
 | `facecam` | **caméra du streamer en haut** (1080×608) + jeu dessous | le visage doit être dans le clip |
 
 ```powershell
-# le visage du streamer, détecté automatiquement (OpenCV / YuNet)
+# visage du streamer détecté automatiquement (OpenCV / YuNet)
 .\.venv\Scripts\python.exe scripts\gta6.py style output\gta6\jobs\<id> --pick 1 `
   --layout facecam --hook "He stole a car at gunpoint" --cta "Follow for more GTA 6"
 
-# transcription illisible (dialecte) : pas de sous-titres plutôt que du bruit
+# transcription illisible : pas de sous-titres plutôt que du bruit
 … --layout facecam --captions none
 ```
 
-`--cam auto` détecte le visage puis élargit la boîte de 15 % vers le haut
-(bonnet, écouteurs, menton) ; `--cam x:y:w:h` la force. `--trim-bottom 0.17`
-retire les sous-titres déjà incrustés dans une rediffusion.
+`--cam auto` détecte le visage puis élargit la boîte de 15 % vers le haut ;
+`--cam x:y:w:h` la force. `--trim-bottom 0.17` retire les sous-titres déjà
+incrustés dans une rediffusion. Rien n'est publié automatiquement : chaque clip
+sort avec un **crédit du créateur** et une légende prête à publier.
 
 ### Shorts scriptés (voix off + texte plein cadre)
 
-Pour reproduire le format des guides GTA 6 viraux (voix off continue, plans de
-1 à 3 s, un texte par phrase, CTA final) :
+Calqué sur `youtube.com/shorts/uz-Iq7nCfnA` : voix off continue, plans de 1 à
+3 s, un texte plein cadre par phrase, CTA final. **La voix commande le montage** :
+chaque phrase est synthétisée d'abord (`scripts/tts.ps1`, System.Speech, hors
+ligne), sa durée réelle devient celle du plan — aucune désynchronisation possible.
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\gta6_short.py `
-  --spec output\gta6\shorts\<spec>.json --out output\gta6\shorts\<nom>.mp4
+.\.venv\Scripts\python.exe scripts\gta6_short.py --spec output\gta6\shorts\<spec>.json --out output\gta6\shorts\<nom>.mp4
 ```
 
-La spec décrit des *beats* (plan source + phrase + label). **La voix commande le
-montage** : chaque phrase est synthétisée d'abord (`scripts/tts.ps1`,
-System.Speech, hors ligne), sa durée réelle devient celle du plan. Aucun
-désynchronisation possible entre texte et image.
+### Édit paroles façon TikTok (`lyric_edit.py`)
+
+Un **mot de la chanson par écran**, géant et rose (`#FFB6D5`, Arial Black), sur
+des plans cinématiques, qui change sur l'attaque du mot chanté. La voix commande
+le texte : `plan_words`, `fit_size` mesurent l'encre réelle par lettre.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\lyric_edit.py --spec <spec>.json --out <nom>.mp4 --work <dossier_travail>
+```
+
+### Short hype sur le beat (`hype_edit.py` + `hype_beats.py`)
+
+Pas de voix off : **la musique commande**. Une coupe sur le beat (`cut_every`),
+un punch-in de zoom et un flash blanc sur chaque coupe, des textes jaunes qui
+claquent, une accroche en haut. `hype_beats.py` mesure le BPM et la phase (flux
+spectral + autocorrélation, numpy seul).
+
+```powershell
+.\.venv\Scripts\python.exe scripts\hype_beats.py <source> --start 62.05 --duration 12 --json
+.\.venv\Scripts\python.exe scripts\hype_edit.py --spec <spec>.json --out <nom>.mp4 --work <dossier_travail>
+```
+
+### Short « histoire » (`story_short.py`)
+
+Court métrage illustré calqué sur `youtube.com/shorts/zlslOG99XNA` : voix off
+edge-tts (`en-US-AndrewNeural`), **une image par phrase**, sous-titres **mot à
+mot** (Montserrat ExtraBold, `fontsdir`), coupe à chaque groupe de 1-3 mots,
+recadrage large/serré alterné sur la même image.
+
+```powershell
+.\.venv\Scripts\python.exe scripts\story_short.py --spec <spec>.json --out <nom>.mp4 --ffmpeg <ffmpeg>
+```
 
 ### Trouver une source
 
@@ -615,19 +611,189 @@ désynchronisation possible entre texte et image.
 .\.venv\Scripts\python.exe scripts\audio_energy.py output\gta6\sources
 ```
 
-`yt_probe.py` liste les formats disponibles (résolution, fps, poids) avant de
-télécharger ; `audio_energy.py` classe les fenêtres par énergie sonore pour
-repérer l'action sans regarder des heures de VOD.
+`yt_probe.py` liste les formats disponibles avant de télécharger ;
+`audio_energy.py` classe les fenêtres par énergie sonore pour repérer l'action
+sans regarder des heures de VOD.
 
-### Documentation
+---
+
+## 📈 Automatisation YouTube (SEO 2026, prime-time US)
+
+Scripts pour piloter la chaîne `@dreamplay_gaming` : audit des performances et
+du SEO, veille virale, production de Shorts et publication planifiée aux heures
+prime-time américaines (`12:00` et `19:00` `America/New_York`).
+
+```powershell
+# Audit de la chaîne + audit SEO (scores, tags, catégorie, langue)
+python scripts/yt_manager.py status
+python scripts/yt_manager.py audit
+python scripts/yt_manager.py seo-audit
+python scripts/yt_manager.py update-seo --dry-run     # puis sans --dry-run pour appliquer
+
+# Veille virale et production de Shorts 9:16
+python scripts/yt_manager.py discover --hours 72 --limit 12
+python scripts/yt_manager.py produce --auto --clips 3 --layout blur
+
+# File d'attente OAuth et créneaux US
+python scripts/yt_upload.py auth
+python scripts/yt_upload.py status
+python scripts/yt_upload.py upload-next --dry-run
+python scripts/yt_manager.py publish-slot --limit 2 --hours 12 19 --location "New York, NY"
+```
+
+Règles SEO intégrées : titres ≤ 60 caractères avec `#Shorts`, description
+naturelle + crédit créateur + CTA + 2–5 hashtags, 3–12 tags pertinents,
+`categoryId: 20` (Gaming), `en`/`en`, `processed_sources.json` et
+`upload_queue.json` pour éviter les doublons et les doubles publications.
+Détails : `.agents/skills/youtube-senior-manager/SKILL.md`.
+
+---
+
+## Tests et CI
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest      # 326 tests
+```
+
+La suite couvre le parsing SRT/VTT, la validation des clips, le découpage
+narratif, la construction des commandes FFmpeg, l'orchestration du pipeline,
+l'API web, les styles et hooks, la boîte à outils GTA 6 (styles, cadrages,
+montage scripté, paroles, hype, histoire) et l'automatisation YouTube — **aucun
+appel réseau, aucun binaire externe requis**.
+
+La CI GitHub Actions (`.github/workflows/ci.yml`) exécute :
+
+1. `pytest` sur Python 3.11 et 3.13 ;
+2. `pyflakes` sur tous les fichiers Python suivis ;
+3. la construction du paquet (`sdist` + `wheel`) ;
+4. un **rendu ffmpeg de bout en bout** (source synthétique → clip 9:16).
+
+Le workflow `release.yml` construit et publie automatiquement les artefacts sur
+chaque tag `v*.*.*`.
+
+---
+
+## Structure du projet
+
+```
+clipagent/
+├── cli.py             # parseur d'arguments + dispatch
+├── commands.py        # implémentation des commandes
+├── service.py         # couche de service (CLI + API), callbacks de progression
+├── config.py          # réglages (env + CLI)
+├── models.py          # Segment / ClipProposal / Clip
+├── transcript.py      # lecture SRT/VTT, fenêtrage, export
+├── selection.py       # validation pure (bornes, durées, doublons, heuristique)
+├── narrative.py       # découpage narratif TextTiling (d'après ClipsAI)
+├── scoring.py         # classement des fenêtres (mouvement + chat)
+├── chat.py            # chat replay Kick (extraction, densité, contexte)
+├── llm.py             # agent OpenAI Agents SDK + outils
+├── model_picker.py    # sélection automatique du modèle (sonde + classement)
+├── browser.py         # pilotage Chromium (storyboard, capture, retries)
+├── browser_pipeline.py# orchestration du mode navigateur
+├── ffmpeg.py          # commandes de rendu (coupe, face cam, ASS, netteté)
+├── facecam.py         # détection du visage (OpenCV YuNet, mobilité)
+├── subtitles.py       # génération ASS (2 styles, 2 référentiels de temps)
+├── hooks.py           # accroche TikTok (nettoyage, découpage)
+├── styles.py          # styles visuels (tiktok, streamer, arabic…)
+├── pipeline.py        # orchestration + rapport
+├── api/               # FastAPI (jobs, SSE, téléchargements)
+├── web/               # interface web (HTML/CSS/JS vanilla)
+└── data/              # modèles YuNet + cascade Haar
+
+scripts/               # GTA 6, shorts scriptés, paroles, hype, histoire, YouTube
+docs/                  # analyses, guides, styles, sources
+tests/                 # 326 tests pytest (sans réseau)
+integrations/          # copies datées MIT : clipsai, gtavi-claudecode
+examples/              # transcriptions SRT d'exemple
+```
+
+---
+
+## Documentation
 
 | Fichier | Contenu |
 |---|---|
-| `docs/gtavi-claudecode-analyse.md` | analyse de l'intégration amont (MIT) |
-| `docs/clipsai-analyse.md` | ce qui est repris de ClipsAI (TextTiling) |
-| `docs/gta6-style.md` | anatomie du style, cadrages, pièges |
-| `docs/gta6-shorts.md` | format « Viceprint », moteur de montage scripté |
-| `docs/sources-gta6.md` | chaînes vérifiées, procédure de sondage |
+| [`GUIDE_ETAPES.md`](GUIDE_ETAPES.md) | guide pas à pas (navigateur, livestream, classique) |
+| [`AGENTS.md`](AGENTS.md) | conventions d'architecture pour les agents de code |
+| [`docs/agent-version-finale.md`](docs/agent-version-finale.md) | référence finale de l'agent |
+| [`docs/gtavi-claudecode-analyse.md`](docs/gtavi-claudecode-analyse.md) | analyse de l'intégration amont (MIT) |
+| [`docs/clipsai-analyse.md`](docs/clipsai-analyse.md) | ce qui est repris de ClipsAI (TextTiling) |
+| [`docs/gta6-style.md`](docs/gta6-style.md) | anatomie du style, cadrages, pièges |
+| [`docs/gta6-shorts.md`](docs/gta6-shorts.md) | format « Viceprint », moteur de montage scripté |
+| [`docs/sources-gta6.md`](docs/sources-gta6.md) | chaînes vérifiées, procédure de sondage |
+| [`CHANGELOG.md`](CHANGELOG.md) | historique des versions |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | contribuer, tests, conventions |
+| [`SECURITY.md`](SECURITY.md) | politique de sécurité |
+| [`README.en.md`](README.en.md) | English overview |
 
-Rien n'est publié automatiquement : chaque clip sort avec un **crédit du
-créateur** et une légende prête à publier.
+---
+
+## FAQ
+
+**clipagent est-il gratuit et open source ?**
+Oui, sous licence MIT. Vous pouvez l'utiliser, le modifier et le redistribuer.
+
+**Faut-il une clé API OpenAI ?**
+Non. Sans clé, la sélection passe en mode narratif (TextTiling) puis
+heuristique. Une clé (OpenAI, NVIDIA NIM, Ollama local, etc.) améliore les
+titres, accroches et choix des extraits.
+
+**Est-ce que ma VOD est téléchargée ?**
+Pas en mode navigateur : seule l'audio des fenêtres candidates et la vidéo des
+extraits retenus sont capturés (quelques dizaines de Mo). Le parcours livestream
+utilise yt-dlp, avec options `--audio-only` et `--sections`.
+
+**Quels formats de sortie sont supportés ?**
+Extraits verticaux 9:16 (1080×1920 par défaut), également 16:9 ou 1:1 via
+`--aspect`, en MP4 H.264/AAC avec sous-titres incrustés (libass).
+
+**Puis-je l'utiliser avec un modèle local ?**
+Oui : Ollama (`http://localhost:11434/v1`), vLLM ou tout endpoint compatible
+OpenAI. La transcription Whisper est déjà 100 % locale.
+
+**Les clips sont-ils publiés automatiquement ?**
+Non. Les scripts YouTube préparent la file d'attente et les créneaux, mais
+aucune publication n'a lieu sans commande explicite (`upload-next`, `publish-slot`).
+
+**Quels navigateurs sont nécessaires ?**
+Edge ou Chrome (Playwright) : le Chromium embarqué n'a pas les codecs H.264
+utilisés par Kick. Le projet détecte `msedge` puis `chrome`.
+
+---
+
+## Contribuer
+
+Les contributions sont bienvenues ! Lisez [`CONTRIBUTING.md`](CONTRIBUTING.md)
+et le [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Ouvrez une issue via les
+gabarits ou proposez directement une pull request.
+
+## Sécurité
+
+Merci de ne pas ouvrir d'issue publique pour une faille : voir
+[`SECURITY.md`](SECURITY.md). Ne committez jamais `.env`, jetons OAuth ou
+médias lourds.
+
+## Licence et citation
+
+Distribué sous licence **MIT** — voir [`LICENSE`](LICENSE).
+
+© 2026 Oussama Kaddech. Les intégrations amont (`integrations/clipsai`,
+`integrations/gtavi`) conservent leurs licences MIT respectives.
+
+Si vous citez ce projet, utilisez le fichier [`CITATION.cff`](CITATION.cff) ou :
+
+```bibtex
+@software{clipagent2026,
+  author  = {Kaddech, Oussama},
+  title   = {clipagent — AI Video Clipping Agent},
+  year    = {2026},
+  url     = {https://github.com/oussamakaddech/video-clip-agent},
+  version = {0.1.0},
+  license = {MIT}
+}
+```
+
+<p align="center">
+  ⭐ Si clipagent vous aide à produire vos Shorts, laissez une étoile au dépôt !
+</p>

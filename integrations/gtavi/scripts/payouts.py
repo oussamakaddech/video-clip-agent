@@ -4,7 +4,7 @@ usage: python payouts.py add --platform tiktok --post-url URL --views 12000 --ra
        python payouts.py report
 File: payouts.csv in the current folder (override with --file).
 """
-import argparse, csv, sys
+import argparse, csv
 from collections import defaultdict
 from datetime import date
 from pathlib import Path

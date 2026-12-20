@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-from pathlib import Path
-
-from clipagent.facecam import FaceBox, detect_face_in_image
+from clipagent.facecam import MODEL_PATH, FaceBox, detect_face_in_image
 from clipagent.ffmpeg import build_facecam_filter_complex, build_cut_command
 from clipagent.styles import STYLES
 
-MODEL = Path("data/face_detection_yunet_2023mar.onnx")
+MODEL = MODEL_PATH
 
 
 def test_facebox_padding_keeps_center():

@@ -244,7 +244,6 @@ def main():
     print(f"recording {a.minutes:g} min -> {ld}  (Ctrl+C to stop)", flush=True)
 
     def finish_one(item, final=False):
-        nonlocal spikes
         num, wall, rate, words = item
         out = ld / f"spike_{num}.mp4"
         center, ok = cut(rec, wall, a.before, a.after, a.lag, out)

@@ -13,7 +13,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-MODEL_PATH = Path(__file__).resolve().parents[1] / "data" / "face_detection_yunet_2023mar.onnx"
+MODEL_PATH = Path(__file__).resolve().parent / "data" / "face_detection_yunet_2023mar.onnx"
 
 
 @dataclass(frozen=True)

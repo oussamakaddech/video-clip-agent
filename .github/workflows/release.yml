@@ -1,0 +1,80 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Vérifier la version du paquet = tag
+        run: |
+          python - <<'PY'
+          import os, re
+          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          src = open("clipagent/__init__.py", encoding="utf-8").read()
+          version = re.search(r'__version__ = "([^"]+)"', src).group(1)
+          pyproject = open("pyproject.toml", encoding="utf-8").read()
+          assert f'version = "{version}"' in pyproject, "version pyproject != __version__"
+          assert version == tag, f"tag {tag} != __version__ {version}"
+          print("Version", version, "OK")
+          PY
+
+      - name: Construire sdist + wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+
+      - name: Vérifier le contenu du wheel
+        run: |
+          python - <<'PY'
+          import glob, zipfile
+          whl = glob.glob("dist/*.whl")[0]
+          names = set(zipfile.ZipFile(whl).namelist())
+          required = [
+              "clipagent/web/index.html",
+              "clipagent/web/app.js",
+              "clipagent/web/styles.css",
+              "clipagent/data/face_detection_yunet_2023mar.onnx",
+              "clipagent/api/server.py",
+          ]
+          missing = [n for n in required if n not in names]
+          assert not missing, f"fichiers manquants dans le wheel: {missing}"
+          print("Wheel OK:", whl)
+          PY
+
+      - name: Lister les artefacts
+        run: ls -lh dist/
+
+      - name: Publier la GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*
+          body: |
+            ## clipagent ${{ github.ref_name }}
+
+            Agent IA de clipping vidéo : VOD longue → extraits verticaux 9:16 sous-titrés,
+            avec interface web, boîte à outils GTA 6 et automatisation YouTube Shorts.
+
+            Voir le [CHANGELOG](https://github.com/oussamakaddech/video-clip-agent/blob/main/CHANGELOG.md)
+            pour le détail des changements.
+
+            ### Installation
+
+            ```bash
+            pip install "clipagent-*.whl"
+            ```

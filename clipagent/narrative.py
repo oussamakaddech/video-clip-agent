@@ -89,7 +89,7 @@ def split_sentences(
     parts: list[str] = []
 
     def flush() -> None:
-        nonlocal start, end, parts
+        nonlocal start, parts
         text = " ".join(parts).strip()
         if text and start is not None:
             sentences.append(Sentence(start=round(start, 3), end=round(end, 3), text=text))

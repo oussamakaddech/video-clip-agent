@@ -1,0 +1,40 @@
+name: Feature request
+description: Proposer une nouvelle fonctionnalité ou amélioration
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problème ou besoin
+      description: Quel cas d'usage ou limite motive cette demande ?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Solution proposée
+      description: Décrivez le comportement attendu (CLI, API, style, script...).
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives envisagées
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Zone concernée
+      multiple: true
+      options:
+        - CLI / pipeline
+        - Mode navigateur (Playwright)
+        - Interface web / API
+        - Styles / rendu FFmpeg
+        - Whisper / transcription
+        - Sélection IA / fournisseurs LLM
+        - Boîte à outils GTA 6 / Shorts
+        - Automatisation YouTube
+        - Documentation

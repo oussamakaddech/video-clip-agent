@@ -13,7 +13,7 @@ Method: YuNet face detection on ~12 sampled frames, keep the face cluster that s
 frames (in-game faces move). Then grow a rectangle around that face using a median-of-frames edge map:
 the webcam border is a straight, static line, so its edge response survives the median while gameplay edges blur out.
 """
-import argparse, json, os, subprocess, sys, urllib.request
+import argparse, json, os, urllib.request
 from pathlib import Path
 
 import cv2
@@ -21,7 +21,7 @@ import numpy as np
 
 MODEL_URL = "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
 # patch local : réutilise le YuNet déjà livré avec ce dépôt (data/), sinon téléchargement
-LOCAL_MODEL = Path(__file__).resolve().parents[3] / "data" / "face_detection_yunet_2023mar.onnx"
+LOCAL_MODEL = Path(__file__).resolve().parents[3] / "clipagent" / "data" / "face_detection_yunet_2023mar.onnx"
 MODEL = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".cache")) / "gtavi-claudecode" / "models" / "face_detection_yunet_2023mar.onnx"
 N_FRAMES = 12
 MAX_W = 1280  # analysis width
@@ -128,8 +128,6 @@ def find_rect(frames, face):
     gx, gy = edge_map(frames)
     fx, fy, fw, fh = face
     cx, cy = fx + fw / 2, fy + fh / 2
-    # also demand the line to be temporally static in intensity (low variance across frames) along its length
-    gray = np.array([cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in frames]).astype(np.float32)
     # the cam interior (face) is also dynamic, so static means: the edge exists in the median, with a long run
     thr_v = max(20.0, np.percentile(gx, 99.0) * 0.35)
     thr_h = max(20.0, np.percentile(gy, 99.0) * 0.35)
@@ -332,7 +330,6 @@ def track_face(video, start, end, face, fps=2.0):
     arr = np.array([raw[i] for i in ok_i], float)
     rel_t = ts - s
     cx = np.interp(np.arange(n), ok_i, arr[:, 0]); cy = np.interp(np.arange(n), ok_i, arr[:, 1]); sz = np.interp(np.arange(n), ok_i, arr[:, 2])
-    out = []
     for v in (cx, cy, sz):
         v[:] = _median_filter(v, 5)
         for i in range(1, n):                                  # exponential smoothing

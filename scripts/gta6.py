@@ -162,7 +162,6 @@ def propose_hooks(text: str, *, max_options: int = 3) -> list[str]:
 def caption_for(info: dict, hook: str, *, platform: str = "tiktok") -> str:
     """Légende prête à publier, avec le crédit du créateur (exigence amont)."""
     channel = info.get("channel") or info.get("uploader") or "l'auteur de la vidéo"
-    title = (info.get("title") or "").split("|")[0].strip()
     credit = f"Clip : {channel} — {info.get('webpage_url') or 'source dans le rapport'}"
     body = hook.strip().rstrip(".")
     if platform == "x":

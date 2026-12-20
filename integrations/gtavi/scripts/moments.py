@@ -138,7 +138,6 @@ def main():
     w_chat = 1.5 if chat.any() else 0
     score = 1.0 * loud + 0.8 * z(hype).clip(0) + w_heat * z(heat).clip(0) + w_chat * chatz
     # pick non-overlapping windows around peaks
-    starts = [x["s"] for x in words]
     picks, used = [], np.zeros(n, bool)
     order = np.argsort(-score)
     for p in order:
