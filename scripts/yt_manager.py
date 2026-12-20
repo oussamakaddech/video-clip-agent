@@ -6,6 +6,8 @@ Réutilise ``scripts/yt_upload.py`` (OAuth + file d'attente) et ``scripts/gta6.p
 Usage :
     python scripts/yt_manager.py status
     python scripts/yt_manager.py audit
+    python scripts/yt_manager.py seo-audit
+    python scripts/yt_manager.py update-seo --dry-run
     python scripts/yt_manager.py discover --hours 48 --limit 12
     python scripts/yt_manager.py produce --auto --clips 3
     python scripts/yt_manager.py publish-slot --limit 2
@@ -30,6 +32,8 @@ YOUTUBE_DIR = ROOT / "output" / "youtube"
 PROCESSED_PATH = YOUTUBE_DIR / "processed_sources.json"
 RADAR_PATH = YOUTUBE_DIR / "viral_radar.json"
 REPORT_PATH = YOUTUBE_DIR / "channel_report.md"
+SEO_AUDIT_MD_PATH = YOUTUBE_DIR / "seo_audit.md"
+SEO_AUDIT_JSON_PATH = YOUTUBE_DIR / "seo_audit.json"
 HISTORY_PATH = YOUTUBE_DIR / "channel_history.json"
 SOURCES_DIR = ROOT / "output" / "gta6" / "sources"
 
@@ -265,6 +269,432 @@ def _format_audit_markdown(summary: dict[str, Any], queue_data: dict[str, Any]) 
             f"| {v['views']:,} | {v['likes']} | {v['comments']} | {v['privacy']} | {v['title'][:55]} | {v['url']} |"
         )
     return "\n".join(lines) + "\n"
+
+
+def score_channel_seo(channel_item: dict[str, Any]) -> dict[str, Any]:
+    """Évalue la santé SEO globale de la chaîne (pays, bio, mots-clés, cohérence niche)."""
+    sn = channel_item.get("snippet") or {}
+    branding = (channel_item.get("brandingSettings") or {}).get("channel") or {}
+    stats = channel_item.get("statistics") or {}
+    desc = str(sn.get("description") or "").strip()
+    keywords_raw = str(branding.get("keywords") or "").strip()
+    country = sn.get("country") or branding.get("country")
+
+    score = 0
+    issues: list[str] = []
+    recs: list[str] = []
+
+    if country == "US":
+        score += 25
+    elif country:
+        score += 10
+        issues.append(f"Channel country is '{country}' instead of 'US'.")
+        recs.append("Set Country of Residence to 'United States' in YouTube Studio if targeting US viewers.")
+    else:
+        issues.append("Channel country is unset (null).")
+        recs.append("Set Country of Residence to 'United States' in YouTube Studio -> Settings -> Channel -> Basic info.")
+
+    desc_low = desc.lower()
+    if len(desc) >= 80:
+        score += 20
+    else:
+        issues.append("Channel description is missing or too short.")
+        recs.append("Write a clear 2–3 sentence English channel bio focused on viral gaming & GTA 6 Shorts.")
+
+    if any(term in desc_low for term in ("sleep gaming", "no commentary", "relaxing", "ambient", "powerwash")):
+        issues.append("Channel bio still describes 'sleep/relaxing/no commentary' gaming while top videos are GTA 6 Shorts.")
+        recs.append("Align channel bio with GTA 6 secrets, viral gaming moments & daily Shorts to raise visitor->subscriber conversion.")
+    elif any(term in desc_low for term in ("gta 6", "gta vi", "shorts", "viral", "gaming")):
+        score += 20
+    else:
+        issues.append("Channel bio lacks core niche keywords (GTA 6 / Gaming Shorts).")
+        recs.append("Include 'GTA 6', 'gaming Shorts', and what viewers get by subscribing in the first 2 lines.")
+
+    kw_low = keywords_raw.lower()
+    if keywords_raw:
+        if any(term in kw_low for term in ("sleep gaming", "games for sleep", "calming", "ambient gameplay")):
+            score += 5
+            issues.append("Channel backend keywords still target 'sleep/ambient' gaming instead of GTA 6 / viral Shorts.")
+            recs.append("Replace channel keywords with 6–10 focused terms: DreamPlay Gaming, GTA 6, GTA VI, GTA 6 Secrets, GTA 6 Shorts, Gaming Shorts.")
+        else:
+            score += 25
+    else:
+        issues.append("Channel backend keywords are empty.")
+        recs.append("Add 6–10 focused channel keywords in YouTube Studio -> Settings -> Channel -> Basic info.")
+
+    if sn.get("customUrl"):
+        score += 10
+    else:
+        issues.append("Custom @handle is missing.")
+        recs.append("Claim a memorable @handle in YouTube Studio -> Customization.")
+
+    return {
+        "channel_id": channel_item.get("id"),
+        "title": sn.get("title"),
+        "handle": sn.get("customUrl"),
+        "country": country,
+        "views": int(stats.get("viewCount") or 0),
+        "subscribers": int(stats.get("subscriberCount") or 0),
+        "video_count": int(stats.get("videoCount") or 0),
+        "channel_keywords": keywords_raw,
+        "score": min(100, score),
+        "issues": issues,
+        "recommendations": recs,
+    }
+
+
+def _retention_target_for_duration(duration_s: int) -> str:
+    if duration_s <= 0:
+        return "unknown"
+    if duration_s <= 30:
+        return ">=65% avg viewed (sub-30s Short)"
+    if duration_s <= 65:
+        return ">=50% avg viewed (30-60s Short)"
+    return ">=40-50% AVD (long-form)"
+
+
+def score_video_seo(
+    video: dict[str, Any], *, now_utc: datetime | None = None
+) -> dict[str, Any]:
+    """Note SEO + signaux algorithme 2026 (0–100) pour une vidéo YouTube."""
+    sn = video.get("snippet") or {}
+    cd = video.get("contentDetails") or {}
+    st = video.get("statistics") or {}
+    status = video.get("status") or {}
+
+    title = str(sn.get("title") or "").strip()
+    desc = str(sn.get("description") or "")
+    tags = [str(t).strip() for t in (sn.get("tags") or []) if str(t).strip()]
+    dur_s = parse_iso_duration_seconds(cd.get("duration") or "")
+    is_short = 0 < dur_s <= 65
+
+    views = int(st.get("viewCount") or 0)
+    likes = int(st.get("likeCount") or 0)
+    comments = int(st.get("commentCount") or 0)
+    engagement_pct = round(((likes + comments) / max(1, views)) * 100.0, 2) if views > 0 else 0.0
+
+    pub_raw = str(status.get("publishAt") or sn.get("publishedAt") or "")
+    views_per_day = 0.0
+    age_days = 0.0
+    if pub_raw:
+        try:
+            pub_dt = datetime.fromisoformat(pub_raw.replace("Z", "+00:00"))
+            now = now_utc or datetime.now(timezone.utc)
+            age_days = max(0.05, (now - pub_dt).total_seconds() / 86400.0)
+            if views > 0 and pub_dt <= now:
+                views_per_day = round(views / age_days, 1)
+        except ValueError:
+            pass
+
+    score = 0
+    issues: list[str] = []
+
+    # 1. Title packaging (25 pts)
+    title_low = title.lower()
+    if title:
+        if len(title) <= 65:
+            score += 10
+        elif len(title) <= 85:
+            score += 6
+            issues.append(f"Title is {len(title)} chars (may truncate on mobile Shorts feed; aim <=60).")
+        else:
+            score += 2
+            issues.append(f"Title is too long ({len(title)} chars); front-load hook & keep <=60 chars.")
+        if is_short:
+            if "#shorts" in title_low:
+                score += 8
+            else:
+                issues.append("Short title missing #Shorts tag.")
+        else:
+            score += 8
+        if title_low.startswith("pov:") or title_low.startswith("pov "):
+            issues.append("Generic 'POV:' title — prefer specific game + curiosity hook.")
+        elif any(k in title_low for k in ("gta", "fortnite", "reshine", "minecraft", "path of exile", "arc raiders")):
+            score += 7
+        else:
+            score += 3
+            issues.append("Front-load the game name inside the title for topic clustering.")
+    else:
+        issues.append("Title is empty.")
+
+    # 2. Description hygiene & CTA (25 pts)
+    desc_lines = [ln.strip() for ln in desc.splitlines() if ln.strip()]
+    has_dump = any(_is_tag_dump_line(ln) for ln in desc_lines)
+    hashtags = re.findall(r"#\w+", desc)
+    if desc_lines:
+        score += 5
+    else:
+        issues.append("Description is empty.")
+    if has_dump:
+        issues.append("Description contains comma-separated keyword dump (spam risk).")
+    elif desc_lines:
+        score += 7
+    if "subscribe" in desc.lower():
+        score += 7
+    else:
+        issues.append("Missing Subscribe CTA in description.")
+    if 1 <= len(hashtags) <= 6:
+        score += 6
+    elif len(hashtags) > 15:
+        issues.append(f"Too many hashtags ({len(hashtags)}); YouTube ignores >15 — use 2-5 focused hashtags.")
+    elif len(hashtags) > 6:
+        score += 3
+        issues.append(f"{len(hashtags)} hashtags is slightly high; trim to 2-5 focused hashtags.")
+    else:
+        issues.append("Add 2-5 targeted hashtags (e.g. #Shorts #GTA6 #Gaming).")
+
+    # 3. Tags discipline (20 pts)
+    lower_tags = [t.lower() for t in tags]
+    bad_found = sorted({t for t in lower_tags if t in BAD_TAGS})
+    dup_count = len(lower_tags) - len(set(lower_tags))
+    total_tag_chars = sum(len(t) for t in tags) + max(0, len(tags) - 1)
+    if len(tags) == 0:
+        issues.append("No tags set — add 3-10 focused topic/misspelling tags.")
+    elif 3 <= len(tags) <= 15:
+        score += 10
+    elif len(tags) < 3:
+        score += 5
+        issues.append(f"Only {len(tags)} tag(s); add a few focused topic variations.")
+    else:
+        score += 6
+        issues.append(f"{len(tags)} tags is heavy (2026 best practice: 3-12 tight tags).")
+    if not bad_found:
+        score += 5
+    else:
+        issues.append(f"Off-topic/spam tags present: {', '.join(bad_found)}.")
+    if dup_count == 0 and total_tag_chars <= 480:
+        score += 5
+    else:
+        if dup_count:
+            issues.append(f"{dup_count} duplicate tag(s) found.")
+        if total_tag_chars > 480:
+            issues.append(f"Tags near/over YouTube 500-char limit ({total_tag_chars}).")
+
+    # 4. Category & Language alignment (30 pts)
+    cat_id = str(sn.get("categoryId") or "")
+    def_lang = sn.get("defaultLanguage")
+    aud_lang = sn.get("defaultAudioLanguage")
+    if cat_id == "20":
+        score += 10
+    else:
+        issues.append(f"Category is '{cat_id or 'unset'}' instead of '20' (Gaming).")
+    if def_lang == "en":
+        score += 10
+    else:
+        issues.append(f"defaultLanguage is '{def_lang}' instead of 'en'.")
+    if aud_lang == "en":
+        score += 10
+    else:
+        issues.append(f"defaultAudioLanguage is '{aud_lang}' instead of 'en'.")
+
+    return {
+        "id": video.get("id"),
+        "title": title,
+        "privacy": status.get("privacyStatus") or "",
+        "publish_at": status.get("publishAt") or "",
+        "published_at": sn.get("publishedAt") or "",
+        "duration_s": dur_s,
+        "is_short": is_short,
+        "views": views,
+        "likes": likes,
+        "comments": comments,
+        "engagement_pct": engagement_pct,
+        "views_per_day": views_per_day,
+        "age_days": round(age_days, 1),
+        "category_id": cat_id,
+        "default_language": def_lang,
+        "default_audio_language": aud_lang,
+        "tags_count": len(tags),
+        "tags": tags,
+        "hashtags_count": len(hashtags),
+        "bad_tags": bad_found,
+        "seo_score": min(100, score),
+        "retention_target": _retention_target_for_duration(dur_s),
+        "issues": issues,
+        "url": f"https://www.youtube.com/shorts/{video.get('id')}" if is_short else f"https://www.youtube.com/watch?v={video.get('id')}",
+    }
+
+
+def analyze_channel_and_seo(
+    channel_item: dict[str, Any],
+    video_items: list[dict[str, Any]],
+    *,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Rapport complet d'audit chaîne + SEO/tags vidéo + priorités d'action 2026."""
+    channel_report = summarize_channel_videos(channel_item, video_items)
+    channel_seo = score_channel_seo(channel_item)
+    scored_videos = [score_video_seo(v, now_utc=now_utc) for v in video_items]
+    scored_videos.sort(key=lambda v: (v["views"], v["seo_score"]), reverse=True)
+
+    tag_freq: dict[str, int] = {}
+    bad_tags_seen: set[str] = set()
+    for v in scored_videos:
+        for t in v["tags"]:
+            key = t.lower()
+            tag_freq[key] = tag_freq.get(key, 0) + 1
+        bad_tags_seen.update(v["bad_tags"])
+
+    top_tags = sorted(tag_freq.items(), key=lambda kv: (-kv[1], kv[0]))[:15]
+    shorts = [v for v in scored_videos if v["is_short"]]
+    avg_seo = round(sum(v["seo_score"] for v in scored_videos) / max(1, len(scored_videos)), 1)
+    avg_shorts_seo = round(sum(v["seo_score"] for v in shorts) / max(1, len(shorts)), 1)
+    avg_eng = round(
+        sum(v["engagement_pct"] for v in shorts if v["views"] >= 50)
+        / max(1, sum(1 for v in shorts if v["views"] >= 50)),
+        2,
+    )
+
+    issue_counts: dict[str, int] = {}
+    for v in scored_videos:
+        for iss in v["issues"]:
+            bucket = iss.split("(")[0].split(":")[0].strip()
+            issue_counts[bucket] = issue_counts.get(bucket, 0) + 1
+    top_issues = sorted(issue_counts.items(), key=lambda kv: -kv[1])[:8]
+
+    priorities: list[str] = list(channel_seo["recommendations"])
+    low_seo = [v for v in scored_videos if v["seo_score"] < 85]
+    if low_seo:
+        priorities.append(f"Run `python scripts/yt_manager.py update-seo` or review {len(low_seo)} video(s) scoring <85/100.")
+    if shorts:
+        sub_ratio = round((channel_seo["subscribers"] / max(1, channel_seo["views"])) * 1000, 2)
+        if sub_ratio < 2.0:
+            priorities.append(
+                f"Sub conversion is {sub_ratio} subs/1K views (target >=2-5/1K): add an on-screen subscribe prompt at ~5s, link Shorts via Related Video, and tighten channel bio."
+            )
+
+    return {
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "channel": channel_seo,
+        "summary": {
+            "total_videos": len(scored_videos),
+            "shorts_count": len(shorts),
+            "scheduled_count": len(channel_report["scheduled_videos"]),
+            "avg_seo_score": avg_seo,
+            "avg_shorts_seo_score": avg_shorts_seo,
+            "avg_shorts_engagement_pct": avg_eng,
+        },
+        "top_tags": [{"tag": k, "count": c} for k, c in top_tags],
+        "bad_tags_found": sorted(bad_tags_seen),
+        "common_issues": [{"issue": k, "count": c} for k, c in top_issues],
+        "priorities": priorities,
+        "videos": scored_videos,
+    }
+
+
+def _format_seo_audit_markdown(report: dict[str, Any]) -> str:
+    ch = report["channel"]
+    sm = report["summary"]
+    lines = [
+        f"# YouTube SEO & Algorithm Audit — {ch.get('title')} ({ch.get('handle')})",
+        "",
+        f"- Date : `{report['captured_at']}`",
+        f"- Channel Score : **{ch['score']}/100** | Country : `{ch.get('country') or 'UNSET'}`",
+        f"- Reach : **{ch['views']:,}** views · **{ch['subscribers']}** subscribers · **{ch['video_count']}** videos",
+        f"- Video SEO Avg : **{sm['avg_seo_score']}/100** (Shorts: **{sm['avg_shorts_seo_score']}/100**) · Avg Shorts Engagement : **{sm['avg_shorts_engagement_pct']}%**",
+        f"- Scheduled : **{sm['scheduled_count']}** upcoming",
+        "",
+        "## Priority Actions",
+        "",
+    ]
+    for p in report["priorities"] or ["No critical issues found."]:
+        lines.append(f"- {p}")
+
+    lines.extend(["", "## Channel Issues", ""])
+    for iss in ch["issues"] or ["Channel branding & country look healthy."]:
+        lines.append(f"- {iss}")
+
+    lines.extend(["", "## Top Channel Tags (across uploads)", ""])
+    if report["top_tags"]:
+        lines.append(", ".join(f"`{t['tag']}` ({t['count']})" for t in report["top_tags"]))
+    else:
+        lines.append("_No tags found._")
+    if report["bad_tags_found"]:
+        lines.append("")
+        lines.append("Flagged off-topic/spam tags: " + ", ".join(f"`{t}`" for t in report["bad_tags_found"]))
+
+    lines.extend(
+        [
+            "",
+            "## Video-by-Video SEO & Performance",
+            "",
+            "| SEO | Views | V/day | Eng% | Cat | Lang | Tags | Dur | Title | Issues |",
+            "|---|---|---|---|---|---|---|---|---|---|",
+        ]
+    )
+    for v in report["videos"]:
+        issues_txt = "; ".join(v["issues"][:2]) if v["issues"] else "OK"
+        lang_txt = f"{v['default_language']}/{v['default_audio_language']}"
+        title_short = v["title"].replace("|", "/")[:48]
+        lines.append(
+            f"| {v['seo_score']} | {v['views']:,} | {v['views_per_day']:.0f} | {v['engagement_pct']:.2f}% | "
+            f"{v['category_id']} | {lang_txt} | {v['tags_count']} | {v['duration_s']}s | [{title_short}]({v['url']}) | {issues_txt} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _fetch_all_channel_videos(service) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    ch_resp = service.channels().list(
+        part="snippet,contentDetails,statistics,brandingSettings", mine=True
+    ).execute()
+    channels = ch_resp.get("items") or []
+    if not channels:
+        raise RuntimeError("Aucune chaîne associée au jeton OAuth.")
+    channel = channels[0]
+    uploads_pid = channel["contentDetails"]["relatedPlaylists"]["uploads"]
+    video_ids: list[str] = []
+    page_token = None
+    while True:
+        pl = service.playlistItems().list(
+            playlistId=uploads_pid, part="contentDetails", maxResults=50, pageToken=page_token
+        ).execute()
+        video_ids.extend(it["contentDetails"]["videoId"] for it in (pl.get("items") or []))
+        page_token = pl.get("nextPageToken")
+        if not page_token:
+            break
+
+    video_items: list[dict[str, Any]] = []
+    for i in range(0, len(video_ids), 50):
+        resp = service.videos().list(
+            id=",".join(video_ids[i : i + 50]),
+            part="snippet,contentDetails,status,statistics",
+        ).execute()
+        video_items.extend(resp.get("items") or [])
+    return channel, video_items
+
+
+def cmd_seo_audit(args: argparse.Namespace) -> int:
+    service = yt_upload.get_youtube_service(
+        client_secrets=Path(args.client_secrets),
+        token_path=Path(args.token),
+        interactive=False,
+    )
+    channel, video_items = _fetch_all_channel_videos(service)
+    report = analyze_channel_and_seo(channel, video_items)
+
+    SEO_AUDIT_MD_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SEO_AUDIT_MD_PATH.write_text(_format_seo_audit_markdown(report), encoding="utf-8")
+    SEO_AUDIT_JSON_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "report_md": str(SEO_AUDIT_MD_PATH),
+                "report_json": str(SEO_AUDIT_JSON_PATH),
+                "channel_score": report["channel"]["score"],
+                "country": report["channel"]["country"],
+                "views": report["channel"]["views"],
+                "subscribers": report["channel"]["subscribers"],
+                "summary": report["summary"],
+                "common_issues": report["common_issues"],
+                "priorities": report["priorities"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
 
 
 def cmd_audit(args: argparse.Namespace) -> int:
@@ -709,6 +1139,7 @@ def cmd_status(args: argparse.Namespace) -> int:
                 "processed_sources": len(processed.get("sources") or {}),
                 "radar_candidates": radar_count,
                 "report_exists": REPORT_PATH.exists(),
+                "seo_audit_exists": SEO_AUDIT_MD_PATH.exists(),
             },
             indent=2,
         )
@@ -725,6 +1156,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status").set_defaults(func=cmd_status)
     sub.add_parser("audit").set_defaults(func=cmd_audit)
+    sub.add_parser("seo-audit", help="Analyse SEO/tags/algorithme 2026 de la chaîne et de chaque vidéo").set_defaults(
+        func=cmd_seo_audit
+    )
 
     p_disc = sub.add_parser("discover")
     p_disc.add_argument("--queries", nargs="*", default=None)

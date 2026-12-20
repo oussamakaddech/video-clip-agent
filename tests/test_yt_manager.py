@@ -106,3 +106,74 @@ def test_optimize_video_seo_skips_long_form_videos():
         "snippet": {"title": "Sleep Restoration", "categoryId": "20", "tags": []},
     }
     assert yt_manager.optimize_video_seo(long_vid) is None
+
+
+def test_score_channel_seo_flags_unset_country_and_bio_mismatch():
+    ch = {
+        "id": "UC123",
+        "snippet": {
+            "title": "DreamPlay Gaming",
+            "customUrl": "@dreamplay_gaming",
+            "description": "Welcome to your peaceful escape into relaxing sleep gaming and no commentary gameplay.",
+        },
+        "brandingSettings": {"channel": {"keywords": "\"sleep gaming\" \"calming video games\""}},
+        "statistics": {"viewCount": "31000", "subscriberCount": "11", "videoCount": "20"},
+    }
+    res = yt_manager.score_channel_seo(ch)
+    assert res["score"] < 50
+    assert any("country is unset" in i.lower() for i in res["issues"])
+    assert any("sleep/relaxing" in i.lower() for i in res["issues"])
+    assert any("keywords" in i.lower() for i in res["issues"])
+
+
+def test_score_video_seo_and_analyze_channel_and_seo():
+    now = datetime(2026, 12, 20, 15, 0, tzinfo=timezone.utc)
+    ch = {
+        "id": "UC123",
+        "snippet": {
+            "title": "DreamPlay Gaming",
+            "customUrl": "@dreamplay_gaming",
+            "country": "US",
+            "description": "Daily GTA 6 secrets, Easter eggs & viral gaming Shorts for US viewers. Subscribe for more!",
+        },
+        "brandingSettings": {"channel": {"keywords": "GTA 6, GTA 6 Shorts, Gaming Shorts"}},
+        "statistics": {"viewCount": "10000", "subscriberCount": "50", "videoCount": "2"},
+    }
+    good_short = {
+        "id": "good1234567",
+        "contentDetails": {"duration": "PT28S"},
+        "status": {"privacyStatus": "public"},
+        "statistics": {"viewCount": "8000", "likeCount": "400", "commentCount": "25"},
+        "snippet": {
+            "title": "GTA 6 Secret Outfit Trick Loses Cops! #Shorts",
+            "publishedAt": "2026-12-18T15:00:00Z",
+            "description": "Swap your gym outfit mid-chase to lose the cops fast.\n\nSubscribe for daily GTA 6 Shorts!\n\n#Shorts #GTA6 #Gaming",
+            "tags": ["GTA 6", "GTA 6 Secrets", "GTA 6 Tips", "GTA 6 Shorts"],
+            "categoryId": "20",
+            "defaultLanguage": "en",
+            "defaultAudioLanguage": "en",
+        },
+    }
+    flawed_short = {
+        "id": "bad12345678",
+        "contentDetails": {"duration": "PT42S"},
+        "status": {"privacyStatus": "public"},
+        "statistics": {"viewCount": "2000", "likeCount": "10", "commentCount": "0"},
+        "snippet": {
+            "title": "POV: crazy clip happened today",
+            "publishedAt": "2026-12-19T15:00:00Z",
+            "description": "gta 6,gta vi,gta 6 lucia,rockstar games,gta 6 shorts,gaming",
+            "tags": ["gta 5 shorts", "gta 6", "GTA 6"],
+            "categoryId": "22",
+            "defaultLanguage": "fr",
+            "defaultAudioLanguage": None,
+        },
+    }
+    report = yt_manager.analyze_channel_and_seo(ch, [good_short, flawed_short], now_utc=now)
+    assert report["channel"]["score"] == 100
+    assert report["videos"][0]["id"] == "good1234567"
+    assert report["videos"][0]["seo_score"] == 100
+    assert report["videos"][0]["retention_target"] == ">=65% avg viewed (sub-30s Short)"
+    assert report["videos"][1]["seo_score"] < 40
+    assert "gta 5 shorts" in report["bad_tags_found"]
+    assert any("duplicate" in i.lower() for i in report["videos"][1]["issues"])
