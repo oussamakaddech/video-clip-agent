@@ -101,7 +101,7 @@ VOD / local file
 ## Tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest      # 326 tests, no network or external binary needed
+.\.venv\Scripts\python.exe -m pytest      # 402 tests, no network or external binary needed
 ```
 
 ## License

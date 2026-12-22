@@ -31,6 +31,10 @@ class ClipJobRequest(BaseModel):
     facecam: bool | None = None
     camera_mode: Literal["static", "auto", "dynamic", "off", "facecam"] | None = None
     tighten_silences: bool | None = None
+    refine: bool | None = Field(
+        default=None,
+        description="Agent IA d'affinage des bornes des moments forts et des hooks",
+    )
     render: bool = True
 
     @field_validator("max_clip")

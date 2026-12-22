@@ -37,6 +37,21 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--language", help="Langue du contenu (fr, ar, en…) : pilote le prompt et le style")
         p.add_argument("--no-hook", action="store_true", help="Ne pas incruster l'accroche TikTok")
         p.add_argument("--hook-duration", type=float, help="Durée de l'accroche en secondes (défaut: 3)")
+        refine = p.add_mutually_exclusive_group()
+        refine.add_argument(
+            "--refine",
+            dest="refine",
+            action="store_true",
+            default=None,
+            help="Agent IA d'affinage : préciser les bornes des moments forts et les hooks",
+        )
+        refine.add_argument(
+            "--no-refine",
+            dest="refine",
+            action="store_false",
+            default=None,
+            help="Désactiver l'agent IA d'affinage (sélection seule, plus rapide)",
+        )
         p.add_argument(
             "--camera-mode",
             choices=["static", "auto", "dynamic", "off", "facecam"],
@@ -97,6 +112,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan = sub.add_parser("plan", help="Sélectionner les extraits sans rendre")
     add_common(p_plan, needs_video=False)
     p_plan.add_argument("--json", dest="json_out", help="Écrire le plan dans ce fichier JSON")
+
+    p_refine = sub.add_parser(
+        "refine",
+        help="Affiner un plan existant : bornes des moments forts et hooks (agent IA)",
+    )
+    p_refine.add_argument("--plan", required=True, help="Plan JSON à affiner (clips_plan.json)")
+    p_refine.add_argument("--transcript", required=True, help="Transcription complète (SRT/VTT)")
+    p_refine.add_argument("--output", default="output", help="Dossier de sortie du plan")
+    p_refine.add_argument("--profile", choices=sorted(PROFILES), help="Préréglage")
+    p_refine.add_argument("--style", choices=sorted(STYLES), help="Style visuel cible (longueur du hook)")
+    p_refine.add_argument("--language", help="Langue du contenu (fr, ar, en…)")
+    p_refine.add_argument("--instruction", help="Consigne complémentaire pour l'agent d'affinage")
+    p_refine.add_argument("--model", help="Modèle LLM (défaut: gpt-4o-mini)")
+    p_refine.add_argument("--api-key", help="Clé API (défaut: OPENAI_API_KEY)")
+    p_refine.add_argument("--base-url", help="Endpoint compatible OpenAI")
+    p_refine.add_argument("--chat-completions", action="store_true")
+    p_refine.add_argument("--non-strict-tools", action="store_true")
+    p_refine.add_argument("--min-clip", type=float, help="Durée minimale en secondes")
+    p_refine.add_argument("--max-clip", type=float, help="Durée maximale en secondes")
+    p_refine.add_argument("--num-clips", type=int, help="Nombre d'extraits")
 
     p_render = sub.add_parser("render", help="Rendre un plan déjà construit")
     add_common(p_render, needs_transcript=False)
@@ -163,6 +198,9 @@ def build_parser() -> argparse.ArgumentParser:
     tighten = p_browse.add_mutually_exclusive_group()
     tighten.add_argument("--tighten-silences", dest="tighten_silences", action="store_true", default=None)
     tighten.add_argument("--no-tighten-silences", dest="tighten_silences", action="store_false", default=None)
+    refine = p_browse.add_mutually_exclusive_group()
+    refine.add_argument("--refine", dest="refine", action="store_true", default=None)
+    refine.add_argument("--no-refine", dest="refine", action="store_false", default=None)
     p_browse.add_argument("--instruction", help="Consigne complémentaire pour l'agent")
     p_browse.add_argument(
         "--no-chat",

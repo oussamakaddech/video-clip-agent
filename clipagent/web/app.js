@@ -176,6 +176,7 @@
       facecam: $("input-facecam").checked ? true : null,
       camera_mode: $("input-camera").value || null,
       tighten_silences: $("input-tighten").value === "" ? null : $("input-tighten").value === "1",
+      refine: $("input-refine").checked,
       render: $("input-render").checked,
       ...advancedPayload(),
     };
@@ -702,7 +703,7 @@
     body.innerHTML = `
       <div class="detail-block">
         <h4>Position</h4>
-        <p>${formatTime(clip.start)} → ${formatTime(clip.end)} · ${Math.round(clip.duration || 0)} s</p>
+        <p>${formatTime(clip.start)} → ${formatTime(clip.end)} · ${Math.round(clip.duration || 0)} s${clip.peak != null ? ` · pic ${formatTime(clip.peak)}` : ""}</p>
       </div>
       <div class="detail-block">
         <h4>Score de pertinence — ${percent} %</h4>

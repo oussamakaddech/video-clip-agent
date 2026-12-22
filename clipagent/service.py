@@ -54,6 +54,7 @@ class ClipRequest:
     facecam: bool | None = None
     camera_mode: str | None = None
     tighten_silences: bool | None = None
+    refine: bool | None = None
 
     def settings(self) -> Settings:
         """Construit les réglages à partir de la demande + de l'environnement."""
@@ -70,6 +71,7 @@ class ClipRequest:
             burn_subtitles=self.subtitles,
             camera_mode=self.camera_mode,
             tighten_silences=self.tighten_silences,
+            refine=self.refine,
         )
         return settings
 
@@ -94,6 +96,7 @@ class ClipResult:
             "elapsed": round(self.elapsed, 1),
             "mode": self.plan.mode,
             "style": self.plan.style,
+            "refined": self.plan.refined,
             "duration": round(self.plan.duration, 1),
             "warnings": self.warnings,
         }

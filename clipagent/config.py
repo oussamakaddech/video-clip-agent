@@ -91,6 +91,7 @@ class Settings:
     logo_size: int = 120
     hook_enabled: bool = True
     hook_duration: float = 3.0
+    refine: bool = True                # agent IA de précision (hooks + moments forts)
 
     # --- Montage / caméra (None = valeur du style) -------------------------
     camera_mode: str | None = None      # static | auto | dynamic | off | facecam
@@ -178,6 +179,7 @@ class Settings:
             "enhance": _env_bool("CLIPAGENT_ENHANCE"),
             "hook_enabled": _env_bool("CLIPAGENT_HOOK"),
             "hook_duration": _env_float("CLIPAGENT_HOOK_DURATION"),
+            "refine": _env_bool("CLIPAGENT_REFINE"),
             "camera_mode": os.getenv("CLIPAGENT_CAMERA_MODE"),
             "tighten_silences": _env_bool("CLIPAGENT_TIGHTEN_SILENCES"),
         }

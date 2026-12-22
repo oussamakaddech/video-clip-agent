@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/oussamakaddech/video-clip-agent?color=ff2e88&label=release)](https://github.com/oussamakaddech/video-clip-agent/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-380%20passing-brightgreen.svg)](#tests)
+[![Tests](https://img.shields.io/badge/tests-402%20passing-brightgreen.svg)](#tests)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 **Agent IA de clipping vidéo** : transformez une **VOD longue** (Kick, YouTube,
@@ -46,6 +46,7 @@ avec accroche TikTok, face cam et légende prête à publier — pour **TikTok**
   - [Parcours classique (fichier local)](#parcours-classique-fichier-local)
 - [Fonctionnalités](#-fonctionnalités)
   - [Sélection des moments forts](#sélection-des-moments-forts)
+  - [Affinage IA des hooks et moments forts](#affinage-ia-des-hooks-et-moments-forts)
   - [Styles visuels, hook TikTok et arabe](#styles-visuels-hook-tiktok-et-arabe-rtl)
   - [Face cam format « streamer »](#face-cam--format-streamer-contenu--caméra)
   - [Autres fournisseurs d'IA](#utiliser-une-autre-ia-nvidia-ollama-vllm)
@@ -333,6 +334,39 @@ ou `visuel`.
 | **Chat replay** | une vague de messages signale un moment fort ; le chat est aussi fourni à l'IA comme contexte |
 | **Fenêtres espacées** | les candidats couvrent toute la durée du live, pas seulement le début |
 | **Score composite** | le classement combine image (55 %) **et** communauté (45 %), pas seulement le mouvement |
+
+### Affinage IA des hooks et moments forts
+
+Quand la sélection a été faite par l'agent LLM, un **second agent dédié**
+(`Highlight Refiner`, dans `clipagent/llm.py`) relit chaque extrait avec son
+contexte et **précise** :
+
+- les **bornes** du moment fort (début sur la phrase qui accroche, fin sur la
+  chute — sans jamais couper une phrase) ;
+- le **pic** (`peak`, instant le plus fort dans l'extrait) : il sert de
+  vignette (`render_thumbnail`) et est visible dans le rapport ;
+- le **hook**, le **titre**, la **raison** et le **score**.
+
+Comme pour la sélection, **le LLM ne fait que proposer** :
+`clipagent/refinement.py` (logique pure, testée) valide tout avant
+application — bornes dans la vidéo, calage sur les phrases, durée
+`min_clip`/`max_clip`, dérive maximale par rapport à l'extrait d'origine,
+chevauchement entre extraits (≥ 35 % rejeté), pic dans les bornes, hook
+nettoyé et tronqué à la longueur du style. Un refus partiel ne bloque jamais :
+l'extrait d'origine est conservé et l'avertissement est écrit dans le rapport.
+
+```powershell
+# actif par défaut (désactiver : --no-refine ou CLIPAGENT_REFINE=false)
+clipagent plan --transcript .\vod.srt --refine
+
+# affiner un plan existant, sans le re-sélectionner
+clipagent refine --plan output\clips_plan.json --transcript .\vod.srt --style tiktok
+```
+
+Le mode navigateur (`clipagent browse`) et l'API/web exposent la même option
+(`refine`). Sans clé API ou en cas de panne du LLM, les extraits sont conservés
+tels quels avec un avertissement. Le champ `refined` du plan JSON indique si
+l'affinage a été appliqué.
 
 ### Styles visuels, hook TikTok et arabe (RTL)
 
@@ -721,7 +755,7 @@ Détails : `.agents/skills/youtube-senior-manager/SKILL.md`.
 ## Tests et CI
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest      # 380 tests
+.\.venv\Scripts\python.exe -m pytest      # 402 tests
 ```
 
 La suite couvre le parsing SRT/VTT, la validation des clips, le découpage
@@ -756,7 +790,8 @@ clipagent/
 ├── narrative.py       # découpage narratif TextTiling (d'après ClipsAI)
 ├── scoring.py         # classement des fenêtres (mouvement + chat)
 ├── chat.py            # chat replay Kick (extraction, densité, contexte)
-├── llm.py             # agent OpenAI Agents SDK + outils
+├── refinement.py      # affinage pur des hooks et moments forts (bornes, pic, chevauchement)
+├── llm.py             # agent OpenAI Agents SDK + outils (sélection + affinage)
 ├── model_picker.py    # sélection automatique du modèle (sonde + classement)
 ├── browser.py         # pilotage Chromium (storyboard, capture, retries)
 ├── browser_pipeline.py# orchestration du mode navigateur
@@ -773,7 +808,7 @@ clipagent/
 
 scripts/               # GTA 6, shorts scriptés, paroles, hype, histoire, YouTube
 docs/                  # analyses, guides, styles, sources
-tests/                 # 380 tests pytest (sans réseau)
+tests/                 # 402 tests pytest (sans réseau)
 integrations/          # copies datées MIT : clipsai, gtavi-claudecode
 examples/              # transcriptions SRT d'exemple
 ```

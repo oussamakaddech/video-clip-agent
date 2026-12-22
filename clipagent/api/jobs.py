@@ -139,9 +139,12 @@ class JobManager:
                     duration=float(plan_data.get("duration", 0.0) or 0.0),
                     mode=plan_data.get("mode", "llm"),
                     model=plan_data.get("model"),
+                    chunks=int(plan_data.get("chunks", 0) or 0),
                     style=plan_data.get("style", "default"),
+                    refined=bool(plan_data.get("refined", False)),
                 )
                 for item in plan_data.get("clips") or []:
+                    peak = item.get("peak")
                     plan.clips.append(
                         Clip(
                             index=int(item.get("index", 0)),
@@ -152,6 +155,7 @@ class JobManager:
                             score=float(item.get("score", 0.5)),
                             tags=list(item.get("tags") or []),
                             hook=str(item.get("hook", "") or ""),
+                            peak=float(peak) if peak is not None else None,
                             path=item.get("path"),
                             thumbnail=item.get("thumbnail"),
                         )

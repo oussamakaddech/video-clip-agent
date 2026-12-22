@@ -15,7 +15,7 @@ from .config import Settings
 from .ffmpeg import FFmpegError, probe, resolve_ffmpeg
 from .hooks import is_rtl_language
 from .models import Clip, Segment
-from .pipeline import Plan, plan_clips, render_plan, save_report
+from .pipeline import Plan, plan_clips, refine_plan, render_plan, save_report
 from .service import PROVIDERS
 from .styles import style_for_language
 from .transcript import Transcript, load_transcript
@@ -34,6 +34,7 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         "language": getattr(args, "language", None),
         "hook_enabled": False if getattr(args, "no_hook", False) else None,
         "hook_duration": getattr(args, "hook_duration", None),
+        "refine": getattr(args, "refine", None),
         "camera_mode": getattr(args, "camera_mode", None),
         "tighten_silences": getattr(args, "tighten_silences", None),
         "max_chunks": getattr(args, "max_chunks", None),
@@ -65,10 +66,13 @@ def plan_from_json(path: str | Path) -> Plan:
         duration=float(data.get("duration", 0.0) or 0.0),
         mode=data.get("mode", "llm"),
         model=data.get("model"),
+        chunks=int(data.get("chunks", 0) or 0),
         style=data.get("style", "default"),
+        refined=bool(data.get("refined", False)),
         warnings=[],
     )
     for item in data.get("clips", []) or []:
+        peak = item.get("peak")
         plan.clips.append(
             Clip(
                 index=int(item.get("index", 0)),
@@ -79,6 +83,7 @@ def plan_from_json(path: str | Path) -> Plan:
                 score=float(item.get("score", 0.5)),
                 tags=list(item.get("tags", []) or []),
                 hook=str(item.get("hook", "") or ""),
+                peak=float(peak) if peak is not None else None,
             )
         )
     return plan
@@ -126,6 +131,37 @@ def cmd_plan(args: argparse.Namespace) -> int:
     print(f"{len(plan.clips)} extrait(s) sélectionné(s) — mode: {plan.mode}")
     for clip in plan.clips:
         print(f"  #{clip.index} {clip.start:7.1f}s → {clip.end:7.1f}s  {clip.title}")
+    for warning in plan.warnings:
+        print(f"  ! {warning}")
+    print(f"Rapport : {json_path} / {md_path}")
+    return 0
+
+
+def cmd_refine(args: argparse.Namespace) -> int:
+    """Affine un plan existant : bornes des moments forts et hooks (agent IA)."""
+    settings = settings_from_args(args)
+    settings.refine = True
+    plan = plan_from_json(args.plan)
+    transcript = load_transcript(args.transcript)
+    if not plan.video and getattr(args, "video", None):
+        plan.video = args.video
+    plan = refine_plan(
+        plan,
+        transcript,
+        settings,
+        instruction=getattr(args, "instruction", "") or "",
+        force=True,
+    )
+    json_path, md_path = save_report(plan, args.output)
+    if plan.refined:
+        print(f"Affinage IA appliqué à {len(plan.clips)} extrait(s) — mode: {plan.mode}")
+    else:
+        print(f"Plan inchangé — mode: {plan.mode}")
+    for clip in plan.clips:
+        bounds = f"#{clip.index} {clip.start:7.1f}s → {clip.end:7.1f}s"
+        peak = f" pic {clip.peak:.1f}s" if clip.peak is not None else ""
+        hook = f"  « {clip.hook} »" if clip.hook else ""
+        print(f"  {bounds}{peak}{hook}")
     for warning in plan.warnings:
         print(f"  ! {warning}")
     print(f"Rapport : {json_path} / {md_path}")
@@ -487,6 +523,7 @@ def _write_default_model(model: str) -> None:
 
 COMMANDS = {
     "plan": cmd_plan,
+    "refine": cmd_refine,
     "render": cmd_render,
     "run": cmd_run,
     "transcribe": cmd_transcribe,

@@ -12,6 +12,7 @@ from .editing import EditPlan, build_edit_plan, normalize_camera_mode
 from .ffmpeg import FFmpegError, concat_clips, probe, render_clip, render_thumbnail
 from .hooks import resolve_hook
 from .models import Clip, ClipProposal
+from .refinement import apply_refinements
 from .selection import heuristic_proposals, validate_proposals
 from .styles import ClipStyle, get_style
 from .transcript import Transcript, format_timestamp, load_transcript
@@ -29,6 +30,7 @@ class Plan:
     model: str | None = None
     chunks: int = 0
     style: str = "default"
+    refined: bool = False
     warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,6 +42,7 @@ class Plan:
             "model": self.model,
             "chunks": self.chunks,
             "style": self.style,
+            "refined": self.refined,
             "warnings": list(self.warnings),
             "clips": [clip.to_dict() for clip in self.clips],
         }
@@ -99,6 +102,71 @@ def write_clip_ass(*args, **kwargs):
     from .subtitles import write_clip_ass as _write
 
     return _write(*args, **kwargs)
+
+
+def refine_plan(
+    plan: Plan,
+    transcript: Transcript,
+    settings: Settings,
+    *,
+    instruction: str = "",
+    force: bool = False,
+) -> Plan:
+    """Affine les hooks et les moments forts d'un plan (agent IA + validation pure).
+
+    Ne lève jamais : en cas de clé absente, d'agent indisponible ou de
+    propositions invalides, les extraits sont conservés tels quels et un
+    avertissement est ajouté au plan. ``force=True`` (commande dédiée) ignore
+    l'option ``settings.refine`` mais exige toujours une clé API.
+    """
+    if not plan.clips or not transcript.segments:
+        if force:
+            plan.warnings.append(
+                "Affinage IA ignoré : aucun extrait ou transcription vide."
+            )
+        return plan
+    if not force and not getattr(settings, "refine", True):
+        return plan
+    if not settings.api_key:
+        plan.warnings.append("Affinage IA ignoré : aucune clé API.")
+        return plan
+
+    style = get_style(plan.style or settings.style)
+    try:
+        from .llm import run_refine_agent
+
+        refinements = run_refine_agent(
+            transcript,
+            plan.clips,
+            settings,
+            duration=plan.duration or transcript.duration,
+            extra_instruction=instruction or settings.instruction,
+        )
+    except Exception as exc:  # noqa: BLE001 - l'affinage ne doit jamais casser le pipeline
+        plan.warnings.append(
+            f"Agent d'affinage indisponible ({exc.__class__.__name__}: {exc}) : "
+            "extraits conservés tels quels."
+        )
+        return plan
+
+    if not refinements:
+        plan.warnings.append("L'agent d'affinage n'a proposé aucune modification.")
+        return plan
+
+    outcome = apply_refinements(
+        plan.clips,
+        refinements,
+        duration=plan.duration or None,
+        min_length=settings.min_clip_seconds,
+        max_length=settings.max_clip_seconds,
+        segments=list(transcript.segments),
+        hook_max_chars=style.hook_max_chars,
+    )
+    plan.clips = outcome.clips
+    plan.warnings.extend(outcome.rejected)
+    if outcome.updated:
+        plan.refined = True
+    return plan
 
 
 def plan_clips(
@@ -236,6 +304,13 @@ def plan_clips(
                 max_length=settings.max_clip_seconds,
                 limit=settings.num_clips,
             )
+    if plan.mode == "llm" and plan.clips and getattr(settings, "refine", True):
+        refine_plan(
+            plan,
+            transcript,
+            settings,
+            instruction=instruction or settings.instruction,
+        )
     if not plan.clips:
         plan.warnings.append("Aucun extrait valide après validation.")
     return plan
@@ -403,7 +478,8 @@ def render_plan(
         clip.path = str(clip_path)
         rendered.append(str(clip_path))
         try:
-            thumb = render_thumbnail(video, out_dir / f"{stem}_{clip.index:02d}.jpg", timestamp=clip.start + 1.0, settings=settings)
+            thumb_at = clip.peak if clip.peak is not None else clip.start + 1.0
+            thumb = render_thumbnail(video, out_dir / f"{stem}_{clip.index:02d}.jpg", timestamp=thumb_at, settings=settings)
             clip.thumbnail = str(thumb)
         except FFmpegError:
             pass
@@ -544,6 +620,8 @@ def save_report(plan: Plan, output_dir: str | Path) -> tuple[Path, Path]:
     lines.append(f"- **Mode de sélection** : {plan.mode}" + (f" ({plan.model})" if plan.model and plan.mode == "llm" else ""))
     if plan.chunks:
         lines.append(f"- **Portions analysées** : {plan.chunks}")
+    if plan.refined:
+        lines.append("- **Affinage IA** : hooks et moments forts précisés")
     lines.append("")
     if plan.warnings:
         lines += ["## Avertissements", ""] + [f"- {w}" for w in plan.warnings] + [""]

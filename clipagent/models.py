@@ -57,6 +57,7 @@ class Clip:
     score: float = 0.5
     tags: list[str] = field(default_factory=list)
     hook: str = ""
+    peak: float | None = None   # instant le plus fort dans l'extrait (secondes source)
     path: str | None = None
     thumbnail: str | None = None
     edit: dict[str, Any] | None = None
@@ -79,6 +80,8 @@ class Clip:
             "path": self.path,
             "thumbnail": self.thumbnail,
         }
+        if self.peak is not None:
+            data["peak"] = round(float(self.peak), 2)
         if self.edit:
             data["edit"] = self.edit
         return data

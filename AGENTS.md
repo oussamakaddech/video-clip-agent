@@ -46,6 +46,11 @@ complète n'est jamais téléchargée.
    **sortie du montage** (`edit_plan.timeline.map_time`). Les sous-titres d'un
    montage sont écrits dans le référentiel de sortie et repositionnés par plan
    (`edit_plan.layout_at(t, output=True)`).
+9. **L'affinage ne fait que proposer** (`clipagent/refinement.py`) : bornes
+   calées sur les phrases, durées, dérive par rapport à l'extrait d'origine,
+   chevauchement entre extraits, pic dans les bornes et hook nettoyé sont
+   validés sans réseau ni ffmpeg. Sans clé/panne, les extraits restent tels
+   quels + avertissement ; le rendu legacy reste inchangé.
 
 ## Modules
 | Fichier | Rôle | Lignes |
@@ -62,6 +67,7 @@ complète n'est jamais téléchargée.
 | `scoring.py` | classement des fenêtres (mouvement + chat) | ~140 |
 | `chat.py` | chat replay Kick (extraction, densité, contexte) | ~190 |
 | `selection.py` | **validation pure** des extraits | ~430 |
+| `refinement.py` | **affinage pur** des hooks et moments forts (bornes, pic, chevauchement) | ~280 |
 | `narrative.py` | **découpage narratif** TextTiling (d'après ClipsAI) | ~380 |
 | `editing.py` | **plan de montage pur** (silences, caméras, punch-ins, morceaux) | ~645 |
 | `ffmpeg.py` | commandes de rendu (coupe, montage multi-plans, face cam, ASS) | ~1160 |
@@ -109,6 +115,22 @@ seulement, **le code amont ne tourne pas ici** (`whisperx` + `torch` +
   évite de fusionner toute la vidéo en un seul extrait.
 - Sélection : `--selection auto|llm|narrative|heuristic` (`CLIPAGENT_SELECTION`).
   `auto` = LLM si clé API, sinon narratif, sinon heuristique.
+
+## Affinage IA des hooks et moments forts (`clipagent/refinement.py`)
+Après une sélection LLM réussie (`plan.mode == "llm"` ou `"browser+llm"`), un
+second agent (`Highlight Refiner`) précise les bornes du moment fort, le pic
+(vignette), le hook, le titre, la raison et le score. Options :
+`--refine/--no-refine`, `CLIPAGENT_REFINE`, `Settings.refine`, API/web ; la
+commande `clipagent refine --plan … --transcript …` affine un plan existant
+(`force=True`, exige une clé API). Sans clé ou en cas de panne : extraits
+conservés + avertissement.
+
+- `apply_refinements` ne mute pas les extraits : durée `min_clip`/`max_clip`,
+  calage phrases, dérive (≥ 50 % de l'extrait d'origine conservé), chevauchement
+  ≥ 35 % rejeté, pic dans les bornes, hook nettoyé/tronqué au style.
+- `Clip.peak` et `Plan.refined` sont sérialisés dans le plan JSON et relus par
+  `plan_from_json` / l'API ; la vignette est prise au pic s'il existe.
+- 22 tests dans `tests/test_refinement.py`.
 
 ## Montage dynamique (`clipagent/editing.py`)
 Un extrait moderne n'est plus un plan unique : `build_edit_plan` croise la
@@ -238,7 +260,8 @@ groupe de 1-3 mots, recadrage large/serré alterné sur la même image.
 
 ## Commandes
 ```powershell
-.\.venv\Scripts\python.exe -m pytest                      # 380 tests
+.\.venv\Scripts\python.exe -m pytest                      # 402 tests
+.\.venv\Scripts\python.exe -m clipagent refine --plan output\clips_plan.json --transcript v.srt --style tiktok
 .\.venv\Scripts\python.exe -m clipagent doctor            # diagnostic env
 .\.venv\Scripts\python.exe -m clipagent plan --transcript v.srt --selection narrative --min-clip 25 --max-clip 60
 .\.venv\Scripts\python.exe -m clipagent browse --url <vOD> --style gaming --camera-mode auto --tighten-silences

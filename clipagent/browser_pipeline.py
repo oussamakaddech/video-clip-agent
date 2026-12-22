@@ -6,6 +6,7 @@ Enchaînement
 2. pics de mouvement → fenêtres candidates ;
 3. capture **audio seule** de chaque fenêtre → transcription locale (Whisper) ;
 4. l'agent LLM choisit les extraits (titre + hook) à partir de ces transcriptions ;
+   un second agent IA affine ensuite les bornes du moment fort et les hooks ;
 5. capture **audio + vidéo** des seuls extraits retenus → sous-titres (transcription
    du fragment exact) → rendu vertical 1080×1920 par ffmpeg.
 
@@ -26,7 +27,7 @@ from .editing import normalize_camera_mode
 from .ffmpeg import FFmpegError, concat_clips, render_clip
 from .hooks import resolve_hook
 from .models import Clip, ClipProposal, Segment
-from .pipeline import Plan, build_clip_edit_plan, write_clip_ass
+from .pipeline import Plan, build_clip_edit_plan, refine_plan, write_clip_ass
 from .selection import validate_proposals
 from .styles import ClipStyle, get_style
 from .transcript import Transcript
@@ -279,6 +280,9 @@ def analyze_in_browser(
             limit=opts.num_clips,
             segments=list(transcript.segments),
         )
+        if plan.mode == "browser+llm" and plan.clips and getattr(settings, "refine", True):
+            print("→ affinage IA des hooks et moments forts", flush=True)
+            refine_plan(plan, transcript, settings, instruction=instruction)
 
         # --- Étape 5 : capture finale + rendu ------------------------------
         rendered: list[str] = []

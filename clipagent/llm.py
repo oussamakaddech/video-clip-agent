@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .config import Settings
-from .models import ClipProposal, Segment
+from .models import Clip, ClipProposal, Segment
+from .refinement import ClipRefinement
 from .transcript import Transcript
 
 AGENT_INSTRUCTIONS = """
@@ -91,6 +92,62 @@ LANGUE : le contenu est en ARABE.
 """.strip()
 
 
+REFINE_INSTRUCTIONS = """
+Tu es un monteur vidéo senior spécialisé dans les Shorts viraux (TikTok,
+Reels, YouTube Shorts). On te confie des extraits DÉJÀ sélectionnés dans une
+vidéo longue : ta mission est de PRÉCISER leur moment fort et leur accroche.
+
+MÉTHODE
+1. Pour chaque extrait, lis la transcription autour de l'extrait (elle est
+   fournie dans la demande ; utilise `read_transcript(start, end)` pour lire
+   une autre plage de la vidéo si le contexte manque).
+2. Précise le MOMENT FORT :
+   - décale `start` sur le début de la phrase qui accroche vraiment (question,
+     chiffre, annonce, réaction) et `end` sur la fin de la phrase qui conclut
+     ou lâche la chute ; ne coupe jamais au milieu d'une phrase ;
+   - reste sur le même sujet : l'extrait affiné doit garder l'essentiel du
+     moment d'origine (un décalage de quelques secondes, pas un autre extrait) ;
+   - respecte strictement min_clip et max_clip secondes ;
+   - indique `peak` : l'instant le plus fort ou le plus spectaculaire (secondes
+     absolues) à l'intérieur des bornes finales.
+3. Précise le HOOK : réécris-le s'il est faible, générique, trop long ou mal
+   aligné sur le début de l'extrait. Il doit être fidèle à la parole, court
+   et percutant.
+4. Ajuste `title` (court), `reason` (une phrase : pourquoi ce moment est fort)
+   et `score` (confiance de 0 à 1).
+
+OUTILS
+- `refine_clip(index, start, end, hook, title, reason, score, peak)` :
+  enregistre l'affinage d'un extrait (index = numéro fourni dans la demande).
+- `read_transcript(start, end)` : relit la transcription entre deux bornes.
+- `finish_refinement()` : signale la fin de l'affinage.
+
+CONTRAINTES
+- Appelle `refine_clip` pour chaque extrait fourni (au moins une fois par index).
+- Toutes les bornes et `peak` sont en secondes ABSOLUES de la vidéo.
+- N'invente rien : le hook et le pic doivent être fidèles à la transcription.
+- Rédige `hook`, `title` et `reason` dans la langue du contenu.
+""".strip()
+
+
+def refine_instructions_for(settings: Settings) -> str:
+    """Instructions de l'agent d'affinage (langue, hook, style)."""
+    from .styles import get_style
+
+    style = get_style(settings.style)
+    parts = [REFINE_INSTRUCTIONS]
+    if settings.hook_enabled:
+        parts.append(HOOK_GUIDANCE)
+        parts.append(
+            f"Le style « {style.name} » affiche le hook sur {style.hook_max_chars} "
+            "caractères maximum : reste sous cette limite."
+        )
+    code = (settings.language or "").lower().split("-")[0]
+    if code in {"ar", "fa", "he", "ur"}:
+        parts.append(ARABIC_GUIDANCE)
+    return "\n\n".join(parts)
+
+
 def instructions_for(settings: Settings) -> str:
     """Construit les instructions de l'agent selon la langue et le profil."""
     parts = [AGENT_INSTRUCTIONS]
@@ -124,6 +181,36 @@ class AgentContext:
         return len(self.proposals)
 
 
+def _read_transcript_window(
+    transcript: Transcript, duration: float, start: float, end: float
+) -> str:
+    """Texte horodaté d'une plage, avec indication du contenu voisin si vide."""
+    if end <= start:
+        return "Intervalle invalide : end doit être > start."
+    if duration and end > duration:
+        end = duration
+    window = transcript.window(start, end)
+    if window:
+        return transcript.window_text(start, end)
+    # Plage vide : on indique le prochain contenu disponible pour éviter
+    # que l'agent boucle sur des trous.
+    following = [s for s in transcript.segments if s.start >= end]
+    if following:
+        nxt = following[0]
+        return (
+            f"Aucun contenu entre {start:.0f} s et {end:.0f} s. "
+            f"Le contenu suivant commence à {nxt.start:.0f} s."
+        )
+    previous = [s for s in transcript.segments if s.end <= start]
+    if previous:
+        prev = previous[-1]
+        return (
+            f"Aucun contenu entre {start:.0f} s et {end:.0f} s. "
+            f"Le dernier contenu disponible se termine à {prev.end:.0f} s."
+        )
+    return f"Aucun contenu entre {start:.0f} s et {end:.0f} s."
+
+
 def _build_tools(context: AgentContext, *, strict: bool = True):
     """Crée les outils exposés à l'agent (import différé pour ne pas dépendre du SDK)."""
     from agents import function_tool
@@ -131,30 +218,7 @@ def _build_tools(context: AgentContext, *, strict: bool = True):
     @function_tool(strict_mode=strict)
     def read_transcript(start: float, end: float) -> str:
         """Lit la transcription entre deux bornes (secondes) et la retourne horodatée."""
-        if end <= start:
-            return "Intervalle invalide : end doit être > start."
-        if context.duration and end > context.duration:
-            end = context.duration
-        window = context.transcript.window(start, end)
-        if window:
-            return context.transcript.window_text(start, end)
-        # Plage vide : on indique la prochaine contenu disponible pour éviter
-        # que l'agent boucle sur des trous.
-        following = [s for s in context.transcript.segments if s.start >= end]
-        if following:
-            nxt = following[0]
-            return (
-                f"Aucun contenu entre {start:.0f} s et {end:.0f} s. "
-                f"Le contenu suivant commence à {nxt.start:.0f} s."
-            )
-        previous = [s for s in context.transcript.segments if s.end <= start]
-        if previous:
-            prev = previous[-1]
-            return (
-                f"Aucun contenu entre {start:.0f} s et {end:.0f} s. "
-                f"Le dernier contenu disponible se termine à {prev.end:.0f} s."
-            )
-        return f"Aucun contenu entre {start:.0f} s et {end:.0f} s."
+        return _read_transcript_window(context.transcript, context.duration, start, end)
 
     @function_tool(strict_mode=strict)
     def read_transcript_head(limit: int = 40) -> str:
@@ -428,6 +492,198 @@ def run_agent_chunked(
     if failures and not all_proposals:
         raise failures[0]
     return all_proposals, len(chunks)
+
+
+@dataclass
+class RefineContext:
+    """Mémoire partagée entre l'agent d'affinage et ses outils."""
+
+    transcript: Transcript
+    clips: list[Clip]
+    duration: float = 0.0
+    min_clip: float = 20.0
+    max_clip: float = 90.0
+    refinements: list[ClipRefinement] = field(default_factory=list)
+    finished: bool = False
+
+    def clip(self, index: int) -> Clip | None:
+        return next((clip for clip in self.clips if clip.index == int(index)), None)
+
+    def add(self, refinement: ClipRefinement) -> int:
+        """Enregistre l'affinage d'un extrait (un seul par index, le dernier gagne)."""
+        for position, existing in enumerate(self.refinements):
+            if existing.index == refinement.index:
+                self.refinements[position] = refinement
+                return len(self.refinements)
+        self.refinements.append(refinement)
+        return len(self.refinements)
+
+
+def _build_refine_tools(context: RefineContext, *, strict: bool = True):
+    """Outils de l'agent d'affinage (bornes précises, pic, hook)."""
+    from agents import function_tool
+
+    @function_tool(strict_mode=strict)
+    def read_transcript(start: float, end: float) -> str:
+        """Lit la transcription entre deux bornes (secondes) et la retourne horodatée."""
+        return _read_transcript_window(context.transcript, context.duration, start, end)
+
+    @function_tool(strict_mode=strict)
+    def refine_clip(
+        index: int,
+        start: float | None = None,
+        end: float | None = None,
+        hook: str = "",
+        title: str = "",
+        reason: str = "",
+        score: float | None = None,
+        peak: float | None = None,
+    ) -> str:
+        """Enregistre l'affinage d'un extrait (bornes et pic en secondes absolues)."""
+        clip = context.clip(int(index))
+        if clip is None:
+            valid = ", ".join(str(item.index) for item in context.clips)
+            return f"Extrait #{index} inconnu (indices valides : {valid})."
+        refinement = ClipRefinement(
+            index=int(index),
+            start=None if start is None else float(start),
+            end=None if end is None else float(end),
+            hook=str(hook or ""),
+            title=str(title or ""),
+            reason=str(reason or ""),
+            score=None if score is None else float(score),
+            peak=None if peak is None else float(peak),
+        )
+        context.add(refinement)
+        new_start = clip.start if refinement.start is None else refinement.start
+        new_end = clip.end if refinement.end is None else refinement.end
+        detail = f"hook « {refinement.hook} »" if refinement.hook else "hook inchangé"
+        return (
+            f"Extrait #{refinement.index} affiné : {new_start:.1f}s → "
+            f"{new_end:.1f}s, {detail}."
+        )
+
+    @function_tool(strict_mode=strict)
+    def finish_refinement() -> str:
+        """Signale la fin de l'affinage des extraits."""
+        context.finished = True
+        return f"Affinage terminé : {len(context.refinements)} extrait(s) affiné(s)."
+
+    return [read_transcript, refine_clip, finish_refinement]
+
+
+def build_refine_agent(settings: Settings, context: RefineContext):
+    """Construit l'agent OpenAI Agents SDK chargé d'affiner hooks et moments forts."""
+    from agents import Agent, ModelSettings
+
+    return Agent(
+        name="Highlight Refiner",
+        instructions=refine_instructions_for(settings),
+        model=resolve_model(settings),
+        tools=_build_refine_tools(context, strict=settings.strict_tools),
+        model_settings=ModelSettings(
+            temperature=0.2,
+            tool_choice="auto",
+        ),
+    )
+
+
+def _clip_refine_context(
+    clip: Clip,
+    transcript: Transcript,
+    duration: float,
+    *,
+    margin: float = 12.0,
+    max_chars: int = 6000,
+) -> str:
+    """Transcription de l'extrait et de ses abords, horodatée en secondes."""
+    start = max(0.0, clip.start - margin)
+    end = clip.end + margin
+    if duration:
+        end = min(duration, end)
+    lines = [
+        f"[{segment.start:7.2f} → {segment.end:7.2f}] {segment.text}"
+        for segment in transcript.window(start, end)
+    ]
+    text = "\n".join(lines) or "(aucun segment dans cette plage)"
+    if len(text) > max_chars:
+        head = text[: max_chars - 2000]
+        tail = text[-1800:]
+        text = f"{head}\n... (contexte tronqué) ...\n{tail}"
+    return text
+
+
+def build_refine_request(
+    settings: Settings, context: RefineContext, extra_instruction: str = ""
+) -> str:
+    """Message utilisateur décrivant les extraits à affiner."""
+    from .styles import get_style
+
+    style = get_style(settings.style)
+    duration = context.duration or context.transcript.duration
+    blocks: list[str] = []
+    for clip in context.clips:
+        blocks.append(
+            f"EXTRAIT #{clip.index} (index={clip.index})\n"
+            f"- Bornes actuelles : {clip.start:.1f} s → {clip.end:.1f} s "
+            f"({clip.duration:.1f} s)\n"
+            f"- Titre actuel : {clip.title or '—'}\n"
+            f"- Hook actuel : {clip.hook or '—'}\n"
+            f"- Raison : {clip.reason or '—'}\n"
+            f"- Score actuel : {clip.score:.2f}\n"
+            f"- Transcription (extrait + contexte) :\n"
+            f"{_clip_refine_context(clip, context.transcript, duration)}"
+        )
+    request = (
+        "Affine les extraits suivants : précise leurs bornes (moment fort), leur pic, "
+        "leur hook, leur titre, leur raison et leur score.\n\n"
+        f"- Durée de la vidéo : {duration:.1f} s\n"
+        f"- Durée d'un extrait : entre {context.min_clip:.0f} s et {context.max_clip:.0f} s\n"
+        f"- Langue de rédaction de `hook`, `title` et `reason` : "
+        f"{settings.language or 'la langue de la transcription'} "
+        "(écris dans la langue du contenu : anglais si la transcription est en anglais, "
+        "arabe si elle est en arabe)\n"
+        f"- Style cible : {style.name} (hook : {style.hook_max_chars} caractères maximum)\n"
+        f"- Nombre d'extraits à affiner : {len(context.clips)}\n\n"
+        + "\n\n---\n\n".join(blocks)
+    )
+    if extra_instruction:
+        request += f"\n\nConsignes complémentaires de l'utilisateur :\n{extra_instruction}\n"
+    request += (
+        "\nRappel : appelle `refine_clip` pour chaque extrait (secondes absolues, "
+        "`peak` dans les bornes finales), puis `finish_refinement`."
+    )
+    return request
+
+
+def run_refine_agent(
+    transcript: Transcript,
+    clips: list[Clip],
+    settings: Settings,
+    *,
+    duration: float | None = None,
+    extra_instruction: str = "",
+    max_turns: int = 24,
+) -> list[ClipRefinement]:
+    """Exécute l'agent d'affinage et renvoie ses propositions par extrait."""
+    from agents import RunConfig
+
+    _export_credentials(settings)
+    effective_duration = duration or max(
+        [transcript.duration] + [clip.end for clip in clips]
+    )
+    context = RefineContext(
+        transcript=transcript,
+        clips=list(clips),
+        duration=effective_duration,
+        min_clip=settings.min_clip_seconds,
+        max_clip=settings.max_clip_seconds,
+    )
+    agent = build_refine_agent(settings, context)
+    request = build_refine_request(settings, context, extra_instruction)
+    run_config = RunConfig(tracing_disabled=not settings.tracing)
+    _run_agent_sync(agent, request, max_turns=max_turns, run_config=run_config)
+    return list(context.refinements)
 
 
 def parse_llm_json(payload: Any) -> list[ClipProposal]:

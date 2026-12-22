@@ -162,6 +162,7 @@ def create_app(output_root: str | Path = "output") -> FastAPI:
             facecam=payload.facecam,
             camera_mode=payload.camera_mode,
             tighten_silences=payload.tighten_silences,
+            refine=payload.refine,
         )
         problems = validate_request(request)
         if problems:
@@ -297,6 +298,10 @@ def create_app(output_root: str | Path = "output") -> FastAPI:
                 "camera_modes": ["static", "auto", "dynamic", "off", "facecam"],
                 "camera_mode": settings.camera_mode,
                 "tighten_silences": settings.tighten_silences,
+            },
+            "refinement": {
+                "enabled": settings.refine,
+                "description": "Agent IA d'affinage : bornes des moments forts et hooks",
             },
         }
 

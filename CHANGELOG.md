@@ -32,6 +32,14 @@ projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
   filtres globaux ; `clip.edit` sérialisé dans le plan JSON.
 - 48 nouveaux tests (374 au total) : `tests/test_editing.py`, montage, styles,
   hook, face cam, CLI/API/config.
+- **Affinage IA des hooks et moments forts** : second agent (`Highlight
+  Refiner`, outils `read_transcript`/`refine_clip`/`finish_refinement`) lancé
+  après une sélection LLM réussie (ou via `clipagent refine`) ; validation pure
+  dans `clipagent/refinement.py` (bornes calées sur les phrases, durées,
+  dérive, chevauchement ≥ 35 %, pic dans l'extrait, hook nettoyé/tronqué) ;
+  champ `peak` (vignette au pic) et `refined` dans le plan JSON ; options
+  `--refine/--no-refine`, `CLIPAGENT_REFINE`, API/web. Repli sans erreur :
+  extraits conservés + avertissement.
 
 ### Réglage
 
@@ -48,6 +56,11 @@ projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 - **Styles** : `tiktok` et `reels` resserrent aussi les silences ; les accroches
   heuristiques conservent la ponctuation forte (`?`, `!`, `…`).
 - 6 tests supplémentaires (380 au total).
+
+### Affinage IA
+
+- 22 nouveaux tests (402 au total) : `tests/test_refinement.py` (validation
+  pure, rejets, chevauchements, hook, pic, agent d'affinage, pipeline, CLI/API).
 
 ### Corrigé
 
