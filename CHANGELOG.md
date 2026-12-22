@@ -33,6 +33,22 @@ projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 - 48 nouveaux tests (374 au total) : `tests/test_editing.py`, montage, styles,
   hook, face cam, CLI/API/config.
 
+### Réglage
+
+- **Synchronisation image** : toutes les bornes du plan de montage sont
+  quantifiées sur la grille `fps` (`quantize_timeline`, `quantize_shots`), et
+  chaque morceau rendu est borné à un nombre entier d'images côté vidéo
+  (`trim=end_frame`) comme côté audio (`atrim`) — plus de dérive son/image ni
+  de sous-titres sur les montages multi-plans longs.
+- **Coupes caméra** : lorsque aucun début de phrase n'est dans la fenêtre
+  idéale, la coupe se cale sur le début de phrase le plus proche (±0,8 s)
+  plutôt que de tomber au milieu d'un mot.
+- **Karaoké** : le mot surligné restaure la couleur et l'échelle de base sans
+  `\r`, qui effaçait le repositionnement `\an2\pos(...)` par plan.
+- **Styles** : `tiktok` et `reels` resserrent aussi les silences ; les accroches
+  heuristiques conservent la ponctuation forte (`?`, `!`, `…`).
+- 6 tests supplémentaires (380 au total).
+
 ### Corrigé
 
 - Un visage détecté hors de l'extrait (ou une détection aberrante) ne fausse

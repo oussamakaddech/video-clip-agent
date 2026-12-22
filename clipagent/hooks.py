@@ -134,7 +134,13 @@ def hook_from_transcript(
     candidates: list[tuple[str, float]] = []
     for index, sentence in enumerate(raw_sentences[:5]):
         # 9 mots maximum : l'accroche doit rester lisible en 3 secondes.
-        payload = " ".join(_TOKEN_RE.findall(sentence)[:9])
+        tokens = _TOKEN_RE.findall(sentence)
+        payload = " ".join(tokens[:9])
+        # Garde le point d'interrogation / d'exclamation quand la phrase n'est
+        # pas tronquée : « POURQUOI PERSONNE N'EN PARLE ? » claque davantage.
+        ending = sentence.rstrip()[-1:] if sentence.rstrip() else ""
+        if ending in {"?", "!", "…", "؟"} and len(tokens) <= 9:
+            payload += ending
         cleaned = clean_hook(payload, max_chars=max_chars, uppercase=uppercase)
         if not cleaned:
             continue

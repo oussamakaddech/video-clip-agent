@@ -266,6 +266,7 @@ def build_clip_edit_plan(
         tighten=getattr(settings, "tighten_silences", None),
         has_facecam=has_facecam,
         hook_duration=style.hook_duration if getattr(style, "hook_enabled", True) else 0.0,
+        fps=getattr(settings, "fps", 30),
     )
 
 

@@ -201,8 +201,10 @@ def test_legacy_default_style_stays_static_without_tightening():
 
 def test_modern_styles_declare_dynamic_camera_or_emphasis():
     assert STYLES["tiktok"].camera_mode == "auto"
+    assert STYLES["tiktok"].tighten_silences is True
     assert STYLES["hormozi"].tighten_silences is True
     assert STYLES["hype"].camera_mode == "auto"
+    assert STYLES["reels"].tighten_silences is True
     assert STYLES["story"].hook_emphasis is True
     assert STYLES["arabic"].hook_emphasis is False
 
@@ -233,6 +235,8 @@ def test_hook_fallback_prefers_question_or_strong_sentence():
     hook = hook_from_transcript(segments, 0.0, 10.0, max_chars=52)
     assert hook.startswith("POURQUOI")
     assert "PERSONNE" in hook
+    # la ponctuation forte de la phrase est conservée dans l'accroche
+    assert hook.endswith("?")
 
 
 def test_hook_fallback_strips_filler_opening():

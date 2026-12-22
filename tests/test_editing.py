@@ -15,6 +15,8 @@ from clipagent.editing import (
     normalize_camera_mode,
     plan_camera_shots,
     plan_silence_cuts,
+    quantize_shots,
+    quantize_timeline,
 )
 from clipagent.facecam import FaceBox
 from clipagent.ffmpeg import build_edit_command, build_punch_filter
@@ -235,6 +237,79 @@ def test_build_render_pieces_crops_shots_on_kept_ranges():
     assert all(piece.duration > 0 for piece in pieces)
 
 
+def test_quantize_timeline_aligns_ranges_on_frames_without_cutting_speech():
+    raw = Timeline(
+        ranges=((0.0, 3.11), (5.47, 10.0)),
+        duration=7.64,
+        source_duration=10.0,
+        removed=2.36,
+    )
+    quantized = quantize_timeline(raw, fps=30, source_duration=10.0)
+    for start, end in quantized.ranges:
+        assert abs(start * 30 - round(start * 30)) < 1e-6
+        assert abs(end * 30 - round(end * 30)) < 1e-6
+    # arrondi vers l'extérieur : la parole [0, 3.11] et [5.47, 10] reste couverte
+    assert quantized.ranges[0][1] >= 3.11
+    assert quantized.ranges[1][0] <= 5.47
+    assert abs(quantized.duration * 30 - round(quantized.duration * 30)) < 1e-3
+    # une timeline continue reste continue et alignée
+    continuous = quantize_timeline(Timeline.continuous(10.0), fps=25, source_duration=10.0)
+    assert continuous.is_continuous
+    assert abs(continuous.duration * 25 - round(continuous.duration * 25)) < 1e-6
+
+
+def test_quantize_shots_aligns_boundaries_and_keeps_last_frame():
+    shots = [Shot(0.0, 2.01, layout="full"), Shot(2.01, 5.99, layout="cam-bottom")]
+    quantized = quantize_shots(shots, duration=6.0, fps=30)
+    assert quantized[0].start == 0.0
+    assert quantized[-1].end == 6.0
+    for shot in quantized:
+        assert abs(shot.start * 30 - round(shot.start * 30)) < 1e-6
+        assert abs(shot.end * 30 - round(shot.end * 30)) < 1e-6
+    for previous, current in zip(quantized, quantized[1:]):
+        assert previous.end == current.start
+    assert quantize_shots([], 2.0, fps=30)[0].end == 2.0
+
+
+def test_build_edit_plan_quantizes_every_piece_to_the_frame_grid():
+    segments = [_seg(1, 0.0, 3.0), _seg(2, 6.0, 10.0), _seg(3, 14.0, 18.0)]
+    plan = build_edit_plan(
+        duration=18.0,
+        segments=segments,
+        origin=0.0,
+        style=STYLES["gaming"],
+        has_facecam=True,
+        fps=25,
+    )
+    for piece in plan.pieces:
+        assert abs(piece.start * 25 - round(piece.start * 25)) < 1e-4
+        assert abs(piece.end * 25 - round(piece.end * 25)) < 1e-4
+        assert piece.end > piece.start
+    for range_start, range_end in plan.timeline.ranges:
+        assert abs(range_start * 25 - round(range_start * 25)) < 1e-6
+        assert abs(range_end * 25 - round(range_end * 25)) < 1e-6
+    assert abs(plan.source_duration * 25 - round(plan.source_duration * 25)) < 1e-6
+    # la somme des morceaux rendus correspond à la durée de sortie
+    assert abs(sum(piece.duration for piece in plan.pieces) - plan.timeline.duration) < 1e-4
+
+
+def test_camera_cut_falls_back_to_nearest_sentence_start():
+    # Phrases longues : aucun début de phrase dans la fenêtre idéale, mais un
+    # début juste à côté. La coupe doit s'y caler plutôt que tomber au milieu.
+    segments = [_seg(1, 0.0, 3.0), _seg(2, 9.5, 12.0), _seg(3, 18.0, 22.0)]
+    shots = plan_camera_shots(
+        duration=30.0,
+        segments=segments,
+        origin=0.0,
+        style=STYLES["gaming"],
+        camera_mode="auto",
+        has_facecam=True,
+        hook_duration=3.0,
+    )
+    ends = [round(shot.end, 2) for shot in shots[:-1]]
+    assert any(abs(end - 9.5) < 0.01 for end in ends)
+
+
 def test_build_edit_plan_keeps_legacy_when_static_without_cuts():
     plan = build_edit_plan(
         duration=15.0,
@@ -259,7 +334,7 @@ def test_build_edit_plan_tightens_silences_from_style_and_override():
     assert style_plan.timeline.removed > 3.0
     assert style_plan.needs_edit is True
     assert len(style_plan.pieces) > 0
-    assert abs(style_plan.output_duration - style_plan.timeline.duration) < 1e-6
+    assert abs(style_plan.output_duration - style_plan.timeline.duration) < 1e-3
 
     # override explicite : désactive même si le style resserre
     forced_off = build_edit_plan(
@@ -397,6 +472,27 @@ def test_build_edit_command_concatenates_pieces_and_applies_global_filters(tmp_p
     assert "-map" in command and "[v]" in command and "[a]" in command
 
 
+def test_build_edit_command_quantizes_pieces_to_whole_frames():
+    plan = build_edit_plan(
+        duration=10.0,
+        segments=[],
+        style=STYLES["default"],
+        camera_mode="off",
+        tighten=False,
+        has_facecam=False,
+        fps=30,
+    )
+    command = build_edit_command(
+        "ffmpeg", "video.mp4", "out.mp4", plan=plan, clip_start=2.0, with_audio=True, fps=30
+    )
+    fc = command[command.index("-filter_complex") + 1]
+    # 10 s à 30 im/s = 300 images ; le son est borné à la même durée exacte
+    assert "trim=end_frame=300" in fc
+    assert "atrim=end=10.000" in fc
+    # la marge d'une image dans -t évite les arrondis de timestamp ffmpeg
+    assert "10.033" in command
+
+
 def test_build_edit_command_filter_seek_trims_instead_of_input_seek():
     plan = EditPlan(
         shots=(Shot(0.0, 10.0),),
@@ -412,6 +508,9 @@ def test_build_edit_command_filter_seek_trims_instead_of_input_seek():
     fc = command[command.index("-filter_complex") + 1]
     assert "trim=start=3.500:end=6.500" in fc
     assert "atrim=start=3.500:end=6.500" in fc
+    assert "atrim=start=7.500:end=11.500" in fc
+    # chaque morceau vidéo est borné à un nombre entier d'images (90 = 3 s à 30 im/s)
+    assert "trim=end_frame=90" in fc
     assert "atrim=start=7.500:end=11.500" in fc
     # une seule piste sans audio : pas de map audio
     silent = build_edit_command(
@@ -600,6 +699,48 @@ def test_write_clip_ass_with_edit_plan_positions_subtitles_per_layout(tmp_path):
     full_lines = [line for line in dialogues if r"\pos(540,1600)" in line]
     assert cam_lines and full_lines
     assert all(r"\an2\pos(540," in line for line in dialogues)
+
+
+def test_write_clip_ass_karaoke_restores_base_color_without_style_reset(tmp_path):
+    srt = """1
+00:00:10,000 --> 00:00:14,000
+Première phrase karaoké ici.
+
+2
+00:00:20,000 --> 00:00:24,000
+Deuxième phrase karaoké là.
+"""
+    transcript = Transcript(segments=parse_srt(srt))
+    clip = Clip(index=1, start=10.0, end=24.0, title="T")
+    shots = (Shot(0.0, 4.0, layout="cam-bottom"), Shot(4.0, 14.0, layout="full"))
+    plan = EditPlan(
+        shots=shots,
+        timeline=Timeline.continuous(14.0),
+        pieces=shots,
+        source_duration=14.0,
+        output_duration=14.0,
+        camera_mode="auto",
+    )
+    path = write_clip_ass(
+        transcript,
+        clip,
+        tmp_path / "karaoke.ass",
+        STYLES["gaming"],
+        hook_text="POURQUOI PERSONNE N'EN PARLE",
+        edit_plan=plan,
+    )
+    lines = [
+        line
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith("Dialogue: 0,")
+    ]
+    sub_lines = [line for line in lines if r"\fscx108" in line]
+    assert sub_lines
+    # le mot surligné restaure la couleur de base, sans \r qui effacerait le \pos
+    assert all(r"\r" not in line for line in lines)
+    assert all(r"\c&H00FFFFFF&" in line for line in sub_lines)
+    # le repositionnement par plan est conservé sur chaque événement karaoké
+    assert all(r"\an2\pos(540," in line for line in lines)
 
 
 def test_write_clip_ass_without_edit_plan_keeps_legacy_positions(tmp_path):

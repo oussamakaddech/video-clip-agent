@@ -17,6 +17,7 @@ traduire le plan en graphe de filtres.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -318,13 +319,22 @@ def _pick_cut(
     high: float,
     tolerance: float = _CUT_SNAP_TOLERANCE,
 ) -> float:
-    """Coupe cible, recalée sur un début de phrase proche si possible."""
+    """Coupe cible, recalée sur un début de phrase proche si possible.
+
+    Si aucun début de phrase n'est dans la fenêtre idéale, on prend le plus
+    proche **juste à côté** plutôt que de couper au milieu d'un mot : un plan
+    qui change au milieu d'une phrase est le défaut le plus visible d'un
+    montage automatique.
+    """
     if high <= low:
         return max(low, target)
     target = min(max(target, low), high)
     nearby = [cut for cut in cuts if low <= cut <= high and abs(cut - target) <= tolerance]
     if nearby:
         return min(nearby, key=lambda cut: abs(cut - target))
+    outside = [cut for cut in cuts if low - 0.8 <= cut <= high + 0.8]
+    if outside:
+        return min(outside, key=lambda cut: abs(cut - target))
     return target
 
 
@@ -554,6 +564,88 @@ def plan_camera_shots(
     return _merge_tiny_tail(shots, duration)
 
 
+def quantize_timeline(timeline: Timeline, fps: int = 30, *, source_duration: float | None = None) -> Timeline:
+    """Aligne les plages conservées sur la grille d'images.
+
+    Un rendu multi-plans concatène des morceaux vidéo **et** audio : si chaque
+    morceau dure un nombre entier d'images, le son et l'image restent synchro
+    et les sous-titres (recalés sur ``Timeline.map_time``) ne dérivent pas.
+    Les bornes sont arrondies **vers l'extérieur** pour ne jamais couper un mot.
+    """
+    fps = max(1, int(fps or 30))
+    source = max(0.0, float(source_duration if source_duration is not None else timeline.source_duration))
+    frame = 1.0 / fps
+    if timeline.is_continuous:
+        duration = round(max(frame, source or timeline.duration) * fps) / fps
+        return Timeline.continuous(duration)
+
+    ranges: list[tuple[float, float]] = []
+    for start, end in timeline.ranges:
+        q_start = math.floor(max(0.0, start) * fps + 1e-6) / fps
+        q_end = math.ceil(max(0.0, end) * fps - 1e-6) / fps
+        if source > 0:
+            q_end = min(source, q_end)
+        if q_end - q_start < frame:
+            q_end = q_start + frame
+        if source > 0:
+            q_start = min(q_start, max(0.0, source - frame))
+            q_end = min(source, max(q_end, q_start + frame))
+        if ranges and q_start <= ranges[-1][1] + 1e-9:
+            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], q_end))
+        else:
+            ranges.append((q_start, q_end))
+    total = sum(end - start for start, end in ranges)
+    if not ranges or total <= 0:
+        return Timeline.continuous(round(max(frame, source or timeline.duration) * fps) / fps)
+    return Timeline(
+        ranges=tuple(ranges),
+        duration=round(total, 6),
+        source_duration=round(source, 6),
+        removed=round(max(0.0, source - total), 6),
+    )
+
+
+def quantize_shots(shots: Sequence[Shot], duration: float, fps: int = 30) -> list[Shot]:
+    """Aligne les bornes des plans sur la grille d'images (concat sans dérive)."""
+    fps = max(1, int(fps or 30))
+    frame = 1.0 / fps
+    total = round(max(frame, float(duration)) * fps) / fps
+    if not shots:
+        return [Shot(start=0.0, end=total)]
+    result: list[Shot] = []
+    cursor = 0.0
+    for shot in shots:
+        end = min(total, round(shot.end * fps) / fps)
+        if end - cursor < frame:
+            end = min(total, cursor + frame)
+        if end <= cursor + 1e-9:
+            continue
+        result.append(
+            Shot(
+                start=cursor,
+                end=end,
+                layout=shot.layout,
+                zoom=shot.zoom,
+                focus_x=shot.focus_x,
+                focus_y=shot.focus_y,
+            )
+        )
+        cursor = end
+    if not result:
+        return [Shot(start=0.0, end=total)]
+    if cursor < total - 1e-9:
+        last = result[-1]
+        result[-1] = Shot(
+            start=last.start,
+            end=total,
+            layout=last.layout,
+            zoom=last.zoom,
+            focus_x=last.focus_x,
+            focus_y=last.focus_y,
+        )
+    return result
+
+
 def build_render_pieces(shots: Sequence[Shot], timeline: Timeline) -> list[Shot]:
     """Croise les plans et les plages conservées : morceaux réellement rendus."""
     pieces: list[Shot] = []
@@ -565,8 +657,8 @@ def build_render_pieces(shots: Sequence[Shot], timeline: Timeline) -> list[Shot]
                 continue
             pieces.append(
                 Shot(
-                    start=round(start, 4),
-                    end=round(end, 4),
+                    start=round(start, 6),
+                    end=round(end, 6),
                     layout=shot.layout,
                     zoom=shot.zoom,
                     focus_x=shot.focus_x,
@@ -589,9 +681,20 @@ def build_edit_plan(
     hook_duration: float | None = None,
     min_silence: float = 0.85,
     keep_silence: float = 0.30,
+    fps: int = 30,
 ) -> EditPlan:
-    """Construit le plan de montage d'un extrait (silences + caméra)."""
+    """Construit le plan de montage d'un extrait (silences + caméra).
+
+    ``fps`` aligne toutes les bornes (plans, plages, morceaux) sur la grille
+    d'images : le rendu concatène des morceaux vidéo et audio de durée
+    identique, donc pas de dérive son/image sur les extraits longs.
+    """
     duration = max(0.1, float(duration))
+    fps = max(1, int(fps or 30))
+    frame = 1.0 / fps
+    # Durée source arrondie à l'image : la dernière image ne peut pas être
+    # inventée, et un plan doit durer au moins une image.
+    frame_duration = max(frame, round(duration * fps) / fps)
     mode = normalize_camera_mode(camera_mode, style)
     if tighten is None:
         tighten_enabled = bool(getattr(style, "tighten_silences", False)) if style is not None else False
@@ -601,16 +704,17 @@ def build_edit_plan(
     if tighten_enabled:
         timeline = plan_silence_cuts(
             origin,
-            duration,
+            frame_duration,
             segments,
             min_silence=min_silence,
             keep_silence=keep_silence,
         )
     else:
-        timeline = Timeline.continuous(duration)
+        timeline = Timeline.continuous(frame_duration)
+    timeline = quantize_timeline(timeline, fps, source_duration=frame_duration)
 
     shots = plan_camera_shots(
-        duration=duration,
+        duration=frame_duration,
         segments=segments,
         origin=origin,
         style=style,
@@ -618,15 +722,16 @@ def build_edit_plan(
         hook_duration=hook_duration,
         has_facecam=has_facecam,
     )
+    shots = quantize_shots(shots, frame_duration, fps)
     pieces = build_render_pieces(shots, timeline)
     if not pieces:
-        pieces = [Shot(start=0.0, end=duration, layout="full")]
-        timeline = Timeline.continuous(duration)
+        pieces = [Shot(start=0.0, end=frame_duration, layout="full")]
+        timeline = Timeline.continuous(frame_duration)
     return EditPlan(
         shots=tuple(shots),
         timeline=timeline,
         pieces=tuple(pieces),
-        source_duration=duration,
+        source_duration=frame_duration,
         output_duration=round(timeline.duration, 4),
         camera_mode=mode,
         tightened=bool(tighten_enabled and not timeline.is_continuous),

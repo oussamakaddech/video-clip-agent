@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/oussamakaddech/video-clip-agent?color=ff2e88&label=release)](https://github.com/oussamakaddech/video-clip-agent/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-374%20passing-brightgreen.svg)](#tests)
+[![Tests](https://img.shields.io/badge/tests-380%20passing-brightgreen.svg)](#tests)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 **Agent IA de clipping vidéo** : transformez une **VOD longue** (Kick, YouTube,
@@ -368,15 +368,22 @@ l'**accent du hook** et la **bordure de la face cam**. Tout est défini dans
 Un extrait n'est plus un plan unique : `clipagent/editing.py` (logique pure,
 testée) construit un **plan de montage** à partir de la transcription :
 
-- **Silences resserrés** (`tighten_silences`) : les blancs de plus de ~0,85 s
-  sont réduits à ~0,3 s, tête et queue comprises. La parole n'est jamais
-  coupée ; les sous-titres sont recalés sur le temps de sortie.
+- **Silences resserrés** (`tighten_silences`, activé par `tiktok`, `reels`,
+  `gaming`, `punch`, `hype`, `hormozi`) : les blancs de plus de ~0,85 s sont
+  réduits à ~0,3 s, tête et queue comprises. La parole n'est jamais coupée ;
+  les sous-titres sont recalés sur le temps de sortie.
+- **Synchronisation à l'image** : toutes les bornes du plan sont quantifiées
+  sur la grille `fps` (arrondi vers l'extérieur pour ne pas couper un mot). Le
+  rendu concatène des morceaux vidéo **et** audio de durée strictement égale
+  (`trim=end_frame`, `atrim`) : pas de dérive son/image sur les extraits longs,
+  et les sous-titres restent calés sur les coupes.
 - **Caméra dynamique** (`camera_mode`) :
   - `static` : un seul cadrage, celui du style (chemin historique, rendu
     identique octet pour octet) ;
   - `auto` : ouvre sur la caméra du streamer pendant l'accroche, puis alterne
     contenu plein cadre, punch-in et retours caméra, coupes calées sur les
-    débuts de phrase ;
+    débuts de phrase (repli sur le début de phrase le plus proche plutôt que
+    de couper au milieu d'un mot) ;
   - `dynamic` : même logique avec un rythme plus serré (~4 s par plan) ;
   - `off` : aucun plan caméra, même si le style l'autorise ;
   - `facecam` : garde le layout caméra du style du début à la fin.
@@ -384,7 +391,9 @@ testée) construit un **plan de montage** à partir de la transcription :
   optionnel avec point de focus), `cam-bottom` (contenu en haut, caméra en bas),
   `pip` (caméra en cercle/rectangle avec liseré) et `split` (2/3 – 1/3).
 - **Sous-titres repositionnés par plan** : marge basse adaptée au cadrage actif
-  (bande caméra, PiP coin, plein cadre) via `\an2\pos(...)`.
+  (bande caméra, PiP coin, plein cadre) via `\an2\pos(...)` ; le karaoké
+  restaure explicitement la couleur de base du mot surligné (sans `\r`, qui
+  effacerait la position du plan).
 
 Exemple :
 
@@ -439,7 +448,8 @@ webcam bouge entre deux images, une illustration reste figée.
 
 **Accroche** : en plus du scoring heuristique (question, chiffre, mot fort),
 `hook_from_transcript` retire les formules d'ouverture creuses (« bonjour à
-tous… »). Les styles avec `hook_emphasis` colorisent le **mot le plus fort** de
+tous… ») et conserve la ponctuation forte (`?`, `!`, `…`) de la phrase retenue.
+Les styles avec `hook_emphasis` colorisent le **mot le plus fort** de
 l'accroche (chiffre, mot-clé, sinon le dernier mot fort) — uniquement à partir
 de 3 mots, pour ne pas dénaturer une accroche courte.
 
@@ -711,7 +721,7 @@ Détails : `.agents/skills/youtube-senior-manager/SKILL.md`.
 ## Tests et CI
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest      # 374 tests
+.\.venv\Scripts\python.exe -m pytest      # 380 tests
 ```
 
 La suite couvre le parsing SRT/VTT, la validation des clips, le découpage
@@ -763,7 +773,7 @@ clipagent/
 
 scripts/               # GTA 6, shorts scriptés, paroles, hype, histoire, YouTube
 docs/                  # analyses, guides, styles, sources
-tests/                 # 374 tests pytest (sans réseau)
+tests/                 # 380 tests pytest (sans réseau)
 integrations/          # copies datées MIT : clipsai, gtavi-claudecode
 examples/              # transcriptions SRT d'exemple
 ```

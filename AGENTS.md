@@ -115,25 +115,37 @@ Un extrait moderne n'est plus un plan unique : `build_edit_plan` croise la
 transcription et le style pour produire un `EditPlan` (plans + timeline +
 morceaux). Les styles `gaming`, `punch`, `tiktok`, `hype`, `hormozi`, `neon`,
 `reels` et `streamer` activent `camera_mode="auto"` ; `gaming`, `punch`,
-`hype` et `hormozi` activent aussi `tighten_silences`.
+`tiktok`, `reels`, `hype` et `hormozi` activent aussi `tighten_silences`.
 
 - **Silences** (`plan_silence_cuts`) : blancs > 0,85 s réduits à ~0,3 s (tête et
   queue comprises) ; la parole n'est jamais coupée (`Timeline.ranges` la couvre
   intégralement). Un transcript relatif au fragment utilise `origin=offset`.
 - **Caméras** (`plan_camera_shots`) : `auto` ouvre sur `cam-bottom` pendant
   l'accroche si le visage est détecté, puis alterne `full` (punch-in ou non),
-  `cam-bottom` et `pip`, avec coupes recalées sur les débuts de phrase ;
+  `cam-bottom` et `pip`, avec coupes recalées sur les débuts de phrase (repli
+  sur le début le plus proche à ±0,8 s pour ne pas couper au milieu d'un mot) ;
   `dynamic` resserre le rythme ; `off` force `full` ; `facecam` garde le layout
   caméra ; `static` garde un plan unique (chemin historique).
+- **Quantification image** (`quantize_timeline`, `quantize_shots`,
+  `build_edit_plan(fps=…)`) : toutes les bornes (plans, plages, morceaux) sont
+  alignées sur la grille `fps`, en arrondissant les plages vers l'extérieur
+  pour ne pas couper un mot. Chaque morceau rendu a un nombre entier d'images
+  et une durée audio identique (`trim=end_frame`, `atrim`) : pas de dérive
+  son/image ni de sous-titres sur les montages longs. `pipeline.build_clip_edit_plan`
+  passe `settings.fps`.
 - **Rendu** (`ffmpeg.build_edit_command`) : un input par morceau avec
   `-ss` (fichier local) ou `trim`/`atrim` (fragment webm, `seek="filter"`),
   concat video+audio, puis filtres globaux (étalonnage, vignette, ASS, logo,
   loudnorm). Le legacy `build_cut_command` reste utilisé quand
-  `edit_plan.needs_edit` est faux.
+  `edit_plan.needs_edit` est faux. En seek d'entrée, `-t` prend une image de
+  marge et le filtre `trim=end_frame` coupe exactement le nombre d'images
+  voulu (les arrondis de timestamp ffmpeg ne suffisent pas).
 - **Sous-titres** : `write_clip_ass(edit_plan=…)` recale les segments sur la
   sortie et pose `\an2\pos(540, Y)` par plan (`subtitle_margin_for_layout`) :
   marge basse du bandeau pour `cam-bottom`/`split`/`blur`, marge PiP pour un
-  cercle en coin, marge pleine pour `full`.
+  cercle en coin, marge pleine pour `full`. En karaoké, le mot surligné
+  restaure la couleur de base et l'échelle (`\c…&\fscx100\fscy100`), jamais
+  `\r` qui remettrait aussi la position du style.
 - **Hook** : `hook_emphasis` colore le mot le plus fort (≥ 3 mots seulement) avec
   `hook_accent_color` ; `strongest_word_index` privilégie chiffres puis mots
   forts, et le dernier à égalité.
@@ -226,7 +238,7 @@ groupe de 1-3 mots, recadrage large/serré alterné sur la même image.
 
 ## Commandes
 ```powershell
-.\.venv\Scripts\python.exe -m pytest                      # 374 tests
+.\.venv\Scripts\python.exe -m pytest                      # 380 tests
 .\.venv\Scripts\python.exe -m clipagent doctor            # diagnostic env
 .\.venv\Scripts\python.exe -m clipagent plan --transcript v.srt --selection narrative --min-clip 25 --max-clip 60
 .\.venv\Scripts\python.exe -m clipagent browse --url <vOD> --style gaming --camera-mode auto --tighten-silences

@@ -161,6 +161,7 @@ STYLES: dict[str, ClipStyle] = {
         highlight_color="#FFE600",
         pop_animation=True,
         camera_mode="auto",
+        tighten_silences=True,
         facecam_enabled=True,
         facecam_size=560,
         facecam_layout="cam-bottom",
@@ -414,6 +415,7 @@ STYLES: dict[str, ClipStyle] = {
         words_per_cue=4,
         pop_animation=True,
         camera_mode="auto",
+        tighten_silences=True,
     ),
     "streamer": _style(
         "streamer",

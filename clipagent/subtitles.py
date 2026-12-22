@@ -191,7 +191,12 @@ def _build_segment_events(
         return events
 
     # Mode karaoke : mot actif surligné en couleur d'accentuation + léger zoom.
+    # On restaure explicitement la couleur et l'échelle de base (un ``\r``
+    # remettrait aussi la position du style et casserait le repositionnement
+    # par plan des montages multi-caméras).
     hl_ass = _ass_color(getattr(style, "highlight_color", "#FFE600"))
+    base_ass = _ass_color(style.subtitle.primary)
+    reset = f"\\c{base_ass}&" + (r"\fscx100\fscy100" if pop_anim else "")
     for words, (g_start, g_end) in zip(groups, group_spans):
         if g_end <= g_start:
             continue
@@ -204,7 +209,7 @@ def _build_segment_events(
                 safe = _escape_ass(word)
                 if j == idx:
                     scale = r"\fscx108\fscy108" if pop_anim else ""
-                    rendered_words.append(f"{{\\c{hl_ass}&{scale}}}{safe}{{\\r}}")
+                    rendered_words.append(f"{{\\c{hl_ass}&{scale}}}{safe}{{{reset}}}")
                 else:
                     rendered_words.append(safe)
             prefix = r"{\fscx94\fscy94\t(0,70,\fscx100\fscy100)}" if (pop_anim and idx == 0) else ""

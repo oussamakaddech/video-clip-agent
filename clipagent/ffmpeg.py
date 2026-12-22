@@ -775,16 +775,29 @@ def build_edit_command(
         raise FFmpegError("Plan de montage vide : aucun morceau à rendre.")
     filter_seek = str(seek or "input").lower() == "filter"
 
+    fps = max(1, int(fps or 30))
+    frame = 1.0 / fps
+
+    def piece_frames(piece: _Shot) -> tuple[int, int]:
+        """Bornes du morceau en **images** (source), jamais vides."""
+        start = max(0.0, float(clip_start) + piece.start)
+        end = max(start + frame, float(clip_start) + piece.end)
+        start_frame = int(round(start * fps))
+        end_frame = max(start_frame + 1, int(round(end * fps)))
+        return start_frame, end_frame
+
     command = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error"]
     for piece in pieces:
-        source_start = max(0.0, float(clip_start) + piece.start)
-        duration = max(0.05, piece.duration)
+        start_frame, end_frame = piece_frames(piece)
         if filter_seek:
             command += ["-i", str(video)]
         else:
+            # Une image de marge : le filtre ``trim=end_frame`` coupe ensuite
+            # exactement le nombre d'images voulu, sans dépendre des arrondis
+            # de timestamp de ffmpeg.
             command += [
-                "-ss", f"{source_start:.3f}",
-                "-t", f"{duration:.3f}",
+                "-ss", f"{start_frame / fps:.3f}",
+                "-t", f"{(end_frame - start_frame + 1) / fps:.3f}",
                 "-i", str(video),
             ]
 
@@ -804,8 +817,10 @@ def build_edit_command(
     camera_layouts = {"cam-bottom", "pip", "split", "blur", "circle", "cam-pip"}
 
     for index, piece in enumerate(pieces):
-        source_start = max(0.0, float(clip_start) + piece.start)
-        source_end = max(source_start + 0.05, float(clip_start) + piece.end)
+        start_frame, end_frame = piece_frames(piece)
+        source_start = start_frame / fps
+        source_end = end_frame / fps
+        frames = end_frame - start_frame
         video_input = f"{index}:v"
         if filter_seek:
             trimmed = f"t{index}"
@@ -843,7 +858,8 @@ def build_edit_command(
             )
             parts.append(chain)
             parts.append(
-                f"[raw{index}]setpts=PTS-STARTPTS,fps={fps},setsar=1,format=yuv420p[v{index}]"
+                f"[raw{index}]setpts=PTS-STARTPTS,fps={fps},trim=end_frame={frames},"
+                f"setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v{index}]"
             )
         else:
             if aspect == "9:16":
@@ -868,7 +884,10 @@ def build_edit_command(
                 chain += f",{punch}"
             if quality:
                 chain += f",{quality}"
-            chain += f",fps={fps},setsar=1,format=yuv420p[v{index}]"
+            chain += (
+                f",fps={fps},trim=end_frame={frames},setpts=PTS-STARTPTS,"
+                f"setsar=1,format=yuv420p[v{index}]"
+            )
             parts.append(chain)
 
         if with_audio:
@@ -880,7 +899,8 @@ def build_edit_command(
                 )
             else:
                 parts.append(
-                    f"[{index}:a]asetpts=PTS-STARTPTS,"
+                    f"[{index}:a]atrim=end={frames / fps:.3f},"
+                    f"asetpts=PTS-STARTPTS,"
                     f"aformat=sample_rates=48000:channel_layouts=stereo[a{index}]"
                 )
 
